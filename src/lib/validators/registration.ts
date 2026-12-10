@@ -72,10 +72,10 @@ export const squadRegistrationSchema = z
   })
   .superRefine((data, ctx) => {
     const uids = [
-      data.player1.free_fire_uid,
-      data.player2.free_fire_uid,
-      data.player3.free_fire_uid,
-      data.player4.free_fire_uid,
+      data.player1.free_fire_uid.trim(),
+      data.player2.free_fire_uid.trim(),
+      data.player3.free_fire_uid.trim(),
+      data.player4.free_fire_uid.trim(),
     ];
     const seen = new Set<string>();
     uids.forEach((uid, index) => {

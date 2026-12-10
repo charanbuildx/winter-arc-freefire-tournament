@@ -2,15 +2,12 @@
 
 import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Lock, ShieldCheck, Sparkles, Crown, AlertCircle } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
-import { getMissingEnvReport } from "@/lib/supabase/config";
+import { Users, ShieldCheck, Crown, AlertCircle } from "lucide-react";
 import { formatINR } from "@/lib/utils";
 import type { CategorySlotSummary } from "@/lib/slots";
 
 interface SquadFormProps {
   fee: number;
-  isAuthenticated: boolean;
   defaultEmail: string | null;
   defaultName: string | null;
   ageLabel: string;
@@ -26,16 +23,12 @@ interface MemberDraft {
 
 export function SquadForm({
   fee,
-  isAuthenticated,
   defaultEmail,
   defaultName,
   ageLabel,
   slots,
 }: SquadFormProps) {
   const router = useRouter();
-  const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
-  const [password, setPassword] = useState("");
-
   const [squadName, setSquadName] = useState("");
   const [captainName, setCaptainName] = useState(defaultName || "");
   const [captainEmail, setCaptainEmail] = useState(defaultEmail || "");
@@ -71,7 +64,7 @@ export function SquadForm({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (slots.soldOut) {
-      setError("SQUAD REGISTRATION IS SOLD OUT (12 / 12 squad slots occupied).");
+      setError(`Squad registration is sold out (${slots.limit} / ${slots.limit} squad slots occupied).`);
       return;
     }
     if (inFlightRef.current) return;
@@ -80,43 +73,44 @@ export function SquadForm({
     setLoading(true);
 
     try {
-      const missing = getMissingEnvReport();
-      if (!isAuthenticated && missing.length > 0 && !createClient()) {
-        throw new Error(
-          `Supabase credentials are not configured yet (${missing.join(", ")}). Configure .env.local and restart the server.`
-        );
-      }
-
-      if (!isAuthenticated && password.trim().length < 8) {
-        throw new Error("Please enter a captain account password (minimum 8 characters).");
-      }
-
       const res = await fetch("/api/registrations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type: "squad",
-          auth: isAuthenticated ? undefined : { mode: authMode, password },
           payload: {
             squad_name: squadName,
             captain_name: captainName,
             captain_email: captainEmail.trim().toLowerCase(),
             captain_phone: captainPhone,
             age_confirmed: ageConfirmed,
-            player1: { ...player1, full_name: player1.full_name || captainName },
-            player2: { ...player2, full_name: player2.full_name || player2.free_fire_name },
-            player3: { ...player3, full_name: player3.full_name || player3.free_fire_name },
-            player4: { ...player4, full_name: player4.full_name || player4.free_fire_name },
+            player1: {
+              ...player1,
+              free_fire_uid: player1.free_fire_uid.trim(),
+              full_name: player1.full_name || captainName,
+            },
+            player2: {
+              ...player2,
+              free_fire_uid: player2.free_fire_uid.trim(),
+              full_name: player2.full_name || player2.free_fire_name,
+            },
+            player3: {
+              ...player3,
+              free_fire_uid: player3.free_fire_uid.trim(),
+              full_name: player3.full_name || player3.free_fire_name,
+            },
+            player4: {
+              ...player4,
+              free_fire_uid: player4.free_fire_uid.trim(),
+              full_name: player4.full_name || player4.free_fire_name,
+            },
           },
         }),
       });
 
       const data = await res.json();
       if (!res.ok || !data?.registration_code) {
-        if (data?.code === "EMAIL_EXISTS") {
-          setAuthMode("signin");
-        }
-        throw new Error(data.error || "Squad registration failed");
+        throw new Error(data.error || "Unable to complete squad registration. Please check all 4 players.");
       }
 
       router.push(`/payment/${data.registration_code}`);
@@ -199,43 +193,9 @@ export function SquadForm({
               </div>
             )}
 
-            {!isAuthenticated && (
-              <div className="rounded-xl border border-sky-400/25 bg-sky-500/[0.06] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-sky-300">
-                    <Sparkles className="h-4 w-4" /> Captain Account Setup
-                  </span>
-                  <div className="flex rounded-lg border border-slate-200/15 bg-black/40 p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setAuthMode("signup")}
-                      className={`rounded-md px-2.5 py-1 font-medium ${
-                        authMode === "signup" ? "bg-sky-500/25 text-sky-200" : "text-slate-400"
-                      }`}
-                    >
-                      New Captain Account
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAuthMode("signin")}
-                      className={`rounded-md px-2.5 py-1 font-medium ${
-                        authMode === "signin" ? "bg-sky-500/25 text-sky-200" : "text-slate-400"
-                      }`}
-                    >
-                      Existing Login
-                    </button>
-                  </div>
-                </div>
-                <p className="mt-1.5 text-xs text-slate-400">
-                  Enter a password below — your captain account and 4-player squad will be saved
-                  and you will go directly to the payment page.
-                </p>
-              </div>
-            )}
-
             <div className="rounded-xl border border-slate-200/10 bg-white/[0.02] p-5">
               <h2 className="font-display text-lg font-bold uppercase text-sky-300">
-                Squad & Captain Details
+                Squad &amp; Captain Details
               </h2>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div>
@@ -290,26 +250,6 @@ export function SquadForm({
                     className="input-esports"
                   />
                 </div>
-
-                {!isAuthenticated && (
-                  <div className="sm:col-span-2">
-                    <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                      Captain Account Password *
-                    </label>
-                    <div className="relative">
-                      <Lock className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
-                      <input
-                        type="password"
-                        required
-                        minLength={8}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Minimum 8 characters"
-                        className="input-esports pl-10"
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -397,8 +337,8 @@ export function SquadForm({
               <ShieldCheck className="h-4 w-4 stroke-[2.2]" />
               <span>
                 {loading
-                  ? "Reserving Squad Slot & Redirecting..."
-                  : `Submit & Proceed to Payment (${formatINR(fee)})`}
+                  ? "Proceeding to Payment..."
+                  : `Proceed to Payment (${formatINR(fee)})`}
               </span>
             </button>
           </form>

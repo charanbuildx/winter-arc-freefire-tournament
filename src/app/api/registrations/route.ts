@@ -1,6 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
-import { createAdminSupabaseClient, createServerSupabaseClient } from "@/lib/supabase/server";
-import { getMissingEnvReport, isServiceRoleConfigured } from "@/lib/supabase/config";
+import { createAdminSupabaseClient } from "@/lib/supabase/server";
+import { isServiceRoleConfigured } from "@/lib/supabase/config";
 import { getCurrentProfile, logActivity } from "@/lib/auth/guards";
 import { CHECKOUT_COOKIE_NAME, createCheckoutToken } from "@/lib/auth/checkout-token";
 import { fetchActiveTournament } from "@/lib/data/tournaments";
@@ -11,120 +12,30 @@ import {
   squadRegistrationSchema,
 } from "@/lib/validators/registration";
 
-interface InlineAuthPayload {
-  mode: "signup" | "signin";
-  password?: string;
-}
+async function findAuthUserIdByEmail(
+  adminDb: NonNullable<ReturnType<typeof createAdminSupabaseClient>>,
+  normalizedEmail: string
+): Promise<string | null> {
+  const { data: profile } = await adminDb
+    .from("profiles")
+    .select("id")
+    .ilike("email", normalizedEmail)
+    .maybeSingle();
 
-async function resolveOrProvisionUser(params: {
-  email: string;
-  fullName: string;
-  phone: string;
-  origin: string;
-  inlineAuth?: InlineAuthPayload;
-}): Promise<{ userId: string } | NextResponse> {
-  const existingAuth = await getCurrentProfile();
-  if (existingAuth) {
-    return { userId: existingAuth.userId };
+  if (profile?.id) return profile.id as string;
+
+  // Fallback for pre-existing Auth users created before profile provisioning
+  let page = 1;
+  while (page <= 5) {
+    const { data, error } = await adminDb.auth.admin.listUsers({ page, perPage: 100 });
+    if (error || !data?.users?.length) break;
+    const matched = data.users.find((u) => (u.email || "").toLowerCase() === normalizedEmail);
+    if (matched?.id) return matched.id;
+    if (data.users.length < 100) break;
+    page += 1;
   }
 
-  const supabase = await createServerSupabaseClient();
-  const adminDb = createAdminSupabaseClient();
-  if (!supabase || !adminDb) {
-    return NextResponse.json(
-      { error: "Supabase authentication client is not configured." },
-      { status: 503 }
-    );
-  }
-
-  const password = params.inlineAuth?.password?.trim() || "";
-  if (password.length < 8) {
-    return NextResponse.json(
-      { error: "Please enter an account password (minimum 8 characters) to continue." },
-      { status: 400 }
-    );
-  }
-
-  const normalizedEmail = params.email.trim().toLowerCase();
-  const mode = params.inlineAuth?.mode ?? "signup";
-
-  if (mode === "signin") {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: normalizedEmail,
-      password,
-    });
-    if (error || !data.user) {
-      return NextResponse.json(
-        { error: error?.message || "Invalid email or password." },
-        { status: 401 }
-      );
-    }
-    await ensurePlayerProfile(adminDb, data.user.id, normalizedEmail, params.fullName, params.phone);
-    return { userId: data.user.id };
-  }
-
-  // New user signup path: preserves Supabase email confirmation without interrupting redirect to payment
-  const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-    email: normalizedEmail,
-    password,
-    options: {
-      data: {
-        full_name: params.fullName,
-        phone: params.phone,
-      },
-      emailRedirectTo: `${params.origin}/auth/callback`,
-    },
-  });
-
-  // Detect existing account (either error or Supabase obfuscated response with empty identities)
-  const isDuplicateUser =
-    Boolean(signUpErr?.message.toLowerCase().includes("already registered")) ||
-    (Boolean(signUpData?.user) &&
-      Array.isArray(signUpData.user?.identities) &&
-      signUpData.user!.identities!.length === 0);
-
-  if (isDuplicateUser) {
-    // Allow seamless continuation ONLY if the user's password matches their existing account
-    const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
-      email: normalizedEmail,
-      password,
-    });
-    if (!signInErr && signInData.user) {
-      await ensurePlayerProfile(
-        adminDb,
-        signInData.user.id,
-        normalizedEmail,
-        params.fullName,
-        params.phone
-      );
-      return { userId: signInData.user.id };
-    }
-    return NextResponse.json(
-      {
-        error:
-          "An account with this email already exists. Switch to Existing Login and enter your account password.",
-        code: "EMAIL_EXISTS",
-      },
-      { status: 409 }
-    );
-  }
-
-  if (signUpErr || !signUpData.user) {
-    return NextResponse.json(
-      { error: signUpErr?.message || "Unable to create player account." },
-      { status: 400 }
-    );
-  }
-
-  await ensurePlayerProfile(
-    adminDb,
-    signUpData.user.id,
-    normalizedEmail,
-    params.fullName,
-    params.phone
-  );
-
-  return { userId: signUpData.user.id };
+  return null;
 }
 
 async function ensurePlayerProfile(
@@ -134,116 +45,263 @@ async function ensurePlayerProfile(
   fullName: string,
   phone: string
 ) {
-  await adminDb.from("profiles").upsert(
-    {
+  const { data: existing } = await adminDb
+    .from("profiles")
+    .select("id")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (!existing) {
+    await adminDb.from("profiles").insert({
       id: userId,
       email,
       full_name: fullName,
       phone,
       role: "player",
       is_active: true,
+    });
+  }
+}
+
+/**
+ * Resolves the owning player profile without requiring a prior signup/login screen.
+ * Logged-in users retain their session userId; direct registrants receive a server-managed
+ * confirmed player record scoped strictly to their payment checkout cookie.
+ */
+async function resolveDirectPlayerUser(
+  adminDb: NonNullable<ReturnType<typeof createAdminSupabaseClient>>,
+  params: {
+    email: string;
+    fullName: string;
+    phone: string;
+  }
+): Promise<{ userId: string } | NextResponse> {
+  const existingAuth = await getCurrentProfile();
+  if (existingAuth) {
+    return { userId: existingAuth.userId };
+  }
+
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const existingId = await findAuthUserIdByEmail(adminDb, normalizedEmail);
+  if (existingId) {
+    await ensurePlayerProfile(adminDb, existingId, normalizedEmail, params.fullName, params.phone);
+    return { userId: existingId };
+  }
+
+  const { data: created, error: createErr } = await adminDb.auth.admin.createUser({
+    email: normalizedEmail,
+    password: randomBytes(24).toString("base64url"),
+    email_confirm: true,
+    user_metadata: {
+      full_name: params.fullName,
+      phone: params.phone,
     },
-    { onConflict: "id", ignoreDuplicates: false }
+  });
+
+  if (createErr || !created.user) {
+    const retryId = await findAuthUserIdByEmail(adminDb, normalizedEmail);
+    if (retryId) {
+      await ensurePlayerProfile(adminDb, retryId, normalizedEmail, params.fullName, params.phone);
+      return { userId: retryId };
+    }
+    console.error("[registrations] Failed to provision player user:", createErr?.message);
+    return NextResponse.json(
+      { error: "Unable to start your registration right now. Please try again." },
+      { status: 400 }
+    );
+  }
+
+  await ensurePlayerProfile(
+    adminDb,
+    created.user.id,
+    normalizedEmail,
+    params.fullName,
+    params.phone
   );
+
+  return { userId: created.user.id };
+}
+
+/**
+ * Frees expired pending_payment reservations and releases UID locks for cancelled/rejected
+ * registrations so genuine players and UIDs are never falsely blocked.
+ */
+async function cleanupInactiveReservations(
+  adminDb: NonNullable<ReturnType<typeof createAdminSupabaseClient>>,
+  tournamentId: string
+) {
+  const nowIso = new Date().toISOString();
+
+  await adminDb
+    .from("registrations")
+    .update({ registration_status: "cancelled" })
+    .eq("tournament_id", tournamentId)
+    .eq("registration_status", "pending_payment")
+    .not("reservation_expires_at", "is", null)
+    .lte("reservation_expires_at", nowIso);
+
+  const { data: inactiveRegs } = await adminDb
+    .from("registrations")
+    .select("id")
+    .eq("tournament_id", tournamentId)
+    .in("registration_status", ["cancelled", "rejected"]);
+
+  const inactiveIds = (inactiveRegs ?? []).map((r) => r.id as string);
+  if (inactiveIds.length > 0) {
+    await adminDb
+      .from("tournament_player_uids")
+      .delete()
+      .in("registration_id", inactiveIds);
+  }
+}
+
+/**
+ * Checks whether this user/email already has an active registration in the tournament:
+ * - If an unexpired `pending_payment` of the same category exists, resumes checkout cleanly.
+ * - If an `approved` or `under_verification` registration exists, blocks duplicate entry.
+ */
+async function findReusableOrBlockingRegistration(
+  adminDb: NonNullable<ReturnType<typeof createAdminSupabaseClient>>,
+  params: {
+    tournamentId: string;
+    userId: string;
+    email: string;
+    registrationType: "individual" | "squad";
+  }
+): Promise<
+  | { action: "proceed" }
+  | {
+      action: "resume";
+      row: {
+        registration_id: string;
+        registration_code: string;
+        payment_id: string | null;
+        amount: number;
+      };
+    }
+  | { action: "block"; message: string }
+> {
+  const { data: existingRows } = await adminDb
+    .from("registrations")
+    .select("id, registration_code, registration_type, registration_status, amount, reservation_expires_at, payments(id)")
+    .eq("tournament_id", params.tournamentId)
+    .or(`user_id.eq.${params.userId},email.ilike.${params.email.toLowerCase()}`)
+    .not("registration_status", "in", "(cancelled,rejected)")
+    .order("created_at", { ascending: false })
+    .limit(5);
+
+  const active = (existingRows ?? [])[0];
+  if (!active) return { action: "proceed" };
+
+  if (active.registration_status === "approved") {
+    return {
+      action: "block",
+      message: "This email already has a confirmed registration in WINTER ARC.",
+    };
+  }
+
+  if (active.registration_status === "under_verification") {
+    return {
+      action: "block",
+      message:
+        "Payment proof for this email is already pending organizer verification. Check Track Registration for updates.",
+    };
+  }
+
+  if (
+    active.registration_status === "pending_payment" &&
+    active.registration_type === params.registrationType
+  ) {
+    const payObj = Array.isArray(active.payments) ? active.payments[0] : active.payments;
+    return {
+      action: "resume",
+      row: {
+        registration_id: active.id as string,
+        registration_code: active.registration_code as string,
+        payment_id: (payObj?.id as string | undefined) ?? null,
+        amount: active.amount as number,
+      },
+    };
+  }
+
+  return {
+    action: "block",
+    message:
+      "You already have an active unpaid registration for the other category. Complete or cancel it before starting a new one.",
+  };
 }
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rl = checkRateLimit(`register:${ip}`, 10, 60_000);
+  const rl = checkRateLimit(`register:${ip}`, 15, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many registration attempts. Please try again in a minute." },
+      { error: "Too many registration attempts. Please wait a minute and try again." },
       { status: 429 }
     );
   }
 
   if (!isServiceRoleConfigured()) {
-    const missing = getMissingEnvReport();
+    console.error("[registrations] Service role key is not configured.");
     return NextResponse.json(
-      {
-        error: `Supabase server credentials are not configured yet (missing: ${missing.join(", ")}). Add them to .env.local and restart the server.`,
-      },
+      { error: "Registration service is temporarily unavailable. Please try again shortly." },
       { status: 503 }
     );
   }
 
   const body = await request.json().catch(() => null);
   if (!body || (body.type !== "individual" && body.type !== "squad")) {
-    return NextResponse.json({ error: "Invalid registration category." }, { status: 400 });
+    return NextResponse.json({ error: "Please choose Solo or Squad registration." }, { status: 400 });
   }
 
   const adminDb = createAdminSupabaseClient()!;
-  const origin = new URL(request.url).origin;
-
   const tourLookup = await fetchActiveTournament(adminDb);
 
-  if (tourLookup.reason === "schema_missing") {
+  if (tourLookup.reason !== "ok" || !tourLookup.tournament) {
+    console.error("[registrations] Active tournament lookup failed:", tourLookup.reason, tourLookup.errorMessage);
     return NextResponse.json(
-      {
-        error:
-          "Supabase database tables are not initialized yet (missing public.tournaments). Run supabase/setup_complete.sql in Supabase SQL Editor, then try again.",
-        code: "SCHEMA_NOT_INITIALIZED",
-      },
-      { status: 503 }
-    );
-  }
-
-  if (tourLookup.reason === "permission_denied") {
-    return NextResponse.json(
-      {
-        error:
-          "Database role permissions are missing on public tables (42501: permission denied). Run supabase/migrations/007_schema_grants_for_roles.sql in Supabase SQL Editor, then try again.",
-        code: "DB_PERMISSION_DENIED",
-      },
-      { status: 503 }
-    );
-  }
-
-  if (tourLookup.reason === "query_error") {
-    return NextResponse.json(
-      {
-        error: `Failed to load tournament configuration from Supabase: ${tourLookup.errorMessage ?? "Unknown database error"}`,
-      },
-      { status: 500 }
+      { error: "Registration is currently unavailable. Please contact the organizer." },
+      { status: tourLookup.reason === "not_found" ? 404 : 503 }
     );
   }
 
   const tournament = tourLookup.tournament;
-  if (!tournament) {
-    return NextResponse.json(
-      {
-        error:
-          "Active tournament configuration was not found in database. Seed WINTER ARC 2026 via supabase/migrations/006_ensure_active_tournament.sql or publish a tournament from Admin Dashboard.",
-      },
-      { status: 404 }
-    );
-  }
+  await cleanupInactiveReservations(adminDb, tournament.id);
 
   if (body.type === "individual") {
     const parsed = individualRegistrationSchema.safeParse(body.payload);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Invalid registration fields" },
+        { error: parsed.error.issues[0]?.message || "Please fill all required fields accurately." },
         { status: 400 }
       );
     }
 
     const d = parsed.data;
     const normalizedPhone = normalizePhone(d.phone);
-    const userRes = await resolveOrProvisionUser({
+    const userRes = await resolveDirectPlayerUser(adminDb, {
       email: d.email,
       fullName: d.full_name,
       phone: normalizedPhone,
-      origin,
-      inlineAuth: body.auth,
     });
     if (userRes instanceof NextResponse) return userRes;
 
-    if (d.avatar_url) {
-      await adminDb
-        .from("profiles")
-        .update({ avatar_url: d.avatar_url })
-        .eq("id", userRes.userId);
+    const existingCheck = await findReusableOrBlockingRegistration(adminDb, {
+      tournamentId: tournament.id,
+      userId: userRes.userId,
+      email: d.email,
+      registrationType: "individual",
+    });
+
+    if (existingCheck.action === "block") {
+      return NextResponse.json({ error: existingCheck.message }, { status: 409 });
+    }
+    if (existingCheck.action === "resume") {
+      return attachCheckoutCookie(
+        NextResponse.json(existingCheck.row, { status: 200 }),
+        userRes.userId,
+        existingCheck.row.registration_code
+      );
     }
 
     const { data, error } = await adminDb.rpc("create_tournament_registration", {
@@ -252,7 +310,7 @@ export async function POST(request: Request) {
       p_registration_type: "individual",
       p_player_name: d.full_name,
       p_free_fire_name: d.free_fire_name,
-      p_player_uid: d.free_fire_uid,
+      p_player_uid: d.free_fire_uid.trim(),
       p_email: d.email,
       p_phone: normalizedPhone,
       p_state: d.state || null,
@@ -263,6 +321,7 @@ export async function POST(request: Request) {
     });
 
     if (error) {
+      console.error("[registrations] Solo RPC error:", error.message);
       return NextResponse.json({ error: mapPgRegistrationError(error.message) }, { status: 400 });
     }
 
@@ -282,11 +341,11 @@ export async function POST(request: Request) {
     );
   }
 
-  // Squad registration
+  // Squad of 4 registration
   const parsed = squadRegistrationSchema.safeParse(body.payload);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid squad registration fields" },
+      { error: parsed.error.issues[0]?.message || "Please complete all 4 squad member entries." },
       { status: 400 }
     );
   }
@@ -294,38 +353,54 @@ export async function POST(request: Request) {
   const d = parsed.data;
   const captainPhone = normalizePhone(d.captain_phone);
 
-  const userRes = await resolveOrProvisionUser({
+  const userRes = await resolveDirectPlayerUser(adminDb, {
     email: d.captain_email,
     fullName: d.captain_name,
     phone: captainPhone,
-    origin,
-    inlineAuth: body.auth,
   });
   if (userRes instanceof NextResponse) return userRes;
+
+  const existingCheck = await findReusableOrBlockingRegistration(adminDb, {
+    tournamentId: tournament.id,
+    userId: userRes.userId,
+    email: d.captain_email,
+    registrationType: "squad",
+  });
+
+  if (existingCheck.action === "block") {
+    return NextResponse.json({ error: existingCheck.message }, { status: 409 });
+  }
+  if (existingCheck.action === "resume") {
+    return attachCheckoutCookie(
+      NextResponse.json(existingCheck.row, { status: 200 }),
+      userRes.userId,
+      existingCheck.row.registration_code
+    );
+  }
 
   const members = [
     {
       full_name: d.player1.full_name?.trim() || d.captain_name,
       free_fire_name: d.player1.free_fire_name,
-      free_fire_uid: d.player1.free_fire_uid,
+      free_fire_uid: d.player1.free_fire_uid.trim(),
       phone: d.player1.phone ? normalizePhone(d.player1.phone) : captainPhone,
     },
     {
       full_name: d.player2.full_name?.trim() || d.player2.free_fire_name,
       free_fire_name: d.player2.free_fire_name,
-      free_fire_uid: d.player2.free_fire_uid,
+      free_fire_uid: d.player2.free_fire_uid.trim(),
       phone: "",
     },
     {
       full_name: d.player3.full_name?.trim() || d.player3.free_fire_name,
       free_fire_name: d.player3.free_fire_name,
-      free_fire_uid: d.player3.free_fire_uid,
+      free_fire_uid: d.player3.free_fire_uid.trim(),
       phone: "",
     },
     {
       full_name: d.player4.full_name?.trim() || d.player4.free_fire_name,
       free_fire_name: d.player4.free_fire_name,
-      free_fire_uid: d.player4.free_fire_uid,
+      free_fire_uid: d.player4.free_fire_uid.trim(),
       phone: "",
     },
   ];
@@ -336,7 +411,7 @@ export async function POST(request: Request) {
     p_registration_type: "squad",
     p_player_name: d.captain_name,
     p_free_fire_name: d.player1.free_fire_name,
-    p_player_uid: d.player1.free_fire_uid,
+    p_player_uid: d.player1.free_fire_uid.trim(),
     p_email: d.captain_email,
     p_phone: captainPhone,
     p_state: null,
@@ -347,6 +422,7 @@ export async function POST(request: Request) {
   });
 
   if (error) {
+    console.error("[registrations] Squad RPC error:", error.message);
     return NextResponse.json({ error: mapPgRegistrationError(error.message) }, { status: 400 });
   }
 
@@ -386,14 +462,21 @@ function attachCheckoutCookie(
 }
 
 function mapPgRegistrationError(message: string): string {
-  if (message.includes("tournament_player_uids_tournament_id_free_fire_uid_key")) {
-    return "One or more Free Fire UIDs are already registered in this tournament.";
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("tournament_player_uids") ||
+    lower.includes("free_fire_uid")
+  ) {
+    return "One or more Free Fire UIDs are already entered in an active registration for WINTER ARC.";
   }
-  if (message.includes("uq_registrations_active_user")) {
-    return "Your account already has an active registration in this tournament.";
+  if (lower.includes("uq_registrations_active_user") || lower.includes("uq_registrations_active_email")) {
+    return "This email address already has an active registration in WINTER ARC.";
   }
-  if (message.includes("uq_registrations_active_email")) {
-    return "This email address is already associated with an active registration.";
+  if (lower.includes("sold out")) {
+    return message;
   }
-  return message;
+  if (lower.includes("deadline") || lower.includes("closed") || lower.includes("not open")) {
+    return message;
+  }
+  return "Could not complete your registration. Please review your details and try again.";
 }

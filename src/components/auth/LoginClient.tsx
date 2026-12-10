@@ -13,19 +13,17 @@ function LoginFormInner() {
   const searchParams = useSearchParams();
   const redirectTarget = searchParams.get("redirect");
 
-  const [mode, setMode] = useState<"signin" | "signup" | "reset">("signin");
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setMessage(null);
 
     const supabase = createClient();
     if (!supabase) {
@@ -40,38 +38,45 @@ function LoginFormInner() {
 
     setLoading(true);
     try {
-      if (mode === "reset") {
-        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: `${window.location.origin}/auth/reset-password`,
-        });
-        if (resetErr) throw resetErr;
-        setMessage("Password reset link sent! Check your email inbox.");
-      } else if (mode === "signup") {
-        const { data, error: signUpErr } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: {
-              full_name: fullName.trim(),
-              phone: phone.trim(),
-            },
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
-          },
+      const normalizedEmail = email.trim().toLowerCase();
+
+      if (mode === "signup") {
+        const res = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            full_name: fullName.trim(),
+            phone: phone.trim(),
+            email: normalizedEmail,
+            password,
+          }),
         });
 
-        if (signUpErr) throw signUpErr;
+        const payload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
 
-        if (data.session) {
-          router.push(redirectTarget || "/dashboard");
-          router.refresh();
-        } else {
-          setMessage(
-            "Account created! Check your email for a confirmation link, or sign in once verified."
-          );
+        if (!res.ok) {
+          if (payload.code === "EMAIL_EXISTS") {
+            setMode("signin");
+          }
+          throw new Error(payload.error || "Unable to create player account.");
         }
+
+        const { error: signInAfterSignupErr } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
+        if (signInAfterSignupErr) throw signInAfterSignupErr;
+
+        router.push(
+          redirectTarget && redirectTarget.startsWith("/") ? redirectTarget : "/register"
+        );
+        router.refresh();
       } else {
         const { data, error: signInErr } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
+          email: normalizedEmail,
           password,
         });
 
@@ -81,7 +86,7 @@ function LoginFormInner() {
           .from("profiles")
           .select("role, is_active")
           .eq("id", data.user.id)
-          .single();
+          .maybeSingle();
 
         if (profile && !profile.is_active) {
           await supabase.auth.signOut();
@@ -95,7 +100,7 @@ function LoginFormInner() {
         } else if (profile?.role === "organizer") {
           router.push("/admin/organizer");
         } else {
-          router.push("/dashboard");
+          router.push("/register");
         }
         router.refresh();
       }
@@ -143,43 +148,20 @@ function LoginFormInner() {
           >
             Create Account
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("reset");
-              setError(null);
-            }}
-            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
-              mode === "reset" ? "bg-sky-500/20 text-sky-300" : "text-slate-400"
-            }`}
-          >
-            Reset
-          </button>
         </div>
 
         <h1 className="font-display text-2xl font-bold uppercase text-white">
-          {mode === "signin"
-            ? "Player & Admin Login"
-            : mode === "signup"
-              ? "Create Player Account"
-              : "Reset Password"}
+          {mode === "signin" ? "Player & Admin Login" : "Create Player Account"}
         </h1>
         <p className="mt-1 text-xs text-slate-400">
           {mode === "signin"
-            ? "Access your Player Dashboard, Organizer Panel, or Developer Super Admin Console."
-            : mode === "signup"
-              ? "Create an account to register as an Individual Player or Squad Captain."
-              : "Enter your registered email to receive a Supabase password reset link."}
+            ? "Sign in with your email and password to proceed to tournament registration or your dashboard."
+            : "Create an instant player account with email & password — no email verification wait."}
         </p>
 
         {error && (
           <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
             {error}
-          </div>
-        )}
-        {message && (
-          <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-            {message}
           </div>
         )}
 
@@ -238,23 +220,21 @@ function LoginFormInner() {
             </div>
           </div>
 
-          {mode !== "reset" && (
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-300">Password</label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-500" />
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 8 characters"
-                  className="input-esports pl-10"
-                />
-              </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">Password</label>
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-500" />
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimum 8 characters"
+                className="input-esports pl-10"
+              />
             </div>
-          )}
+          </div>
 
           <button
             type="submit"
@@ -264,10 +244,8 @@ function LoginFormInner() {
             {loading
               ? "Processing..."
               : mode === "signin"
-                ? "Sign In"
-                : mode === "signup"
-                  ? "Create Account"
-                  : "Send Reset Link"}
+                ? "Sign In & Continue"
+                : "Create Account & Register"}
           </button>
         </form>
 

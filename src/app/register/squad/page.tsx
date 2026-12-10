@@ -11,7 +11,6 @@ export default async function SquadRegistrationPage() {
     <AppShell bundle={bundle} userRole={userRole} userEmail={userEmail}>
       <SquadForm
         fee={bundle.tournament.squad_fee}
-        isAuthenticated={Boolean(auth)}
         defaultEmail={auth?.profile.email ?? null}
         defaultName={auth?.profile.full_name ?? null}
         ageLabel={bundle.registrationFormConfig.min_age_label}

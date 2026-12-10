@@ -24,8 +24,9 @@ export async function POST(request: Request) {
   }
 
   if (!isServiceRoleConfigured()) {
+    console.error("[payments/submit] Service role key is not configured.");
     return NextResponse.json(
-      { error: "Supabase credentials are not configured yet." },
+      { error: "Payment service is temporarily unavailable. Please try again shortly." },
       { status: 503 }
     );
   }
@@ -87,8 +88,9 @@ export async function POST(request: Request) {
       });
 
     if (uploadErr) {
+      console.error("[payments/submit] Storage upload failed:", uploadErr.message);
       return NextResponse.json(
-        { error: `Screenshot upload failed: ${uploadErr.message}` },
+        { error: "Could not upload payment screenshot. Please try a PNG, JPG, or WebP file under 5 MB." },
         { status: 400 }
       );
     }

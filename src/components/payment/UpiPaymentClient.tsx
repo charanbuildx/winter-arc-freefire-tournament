@@ -47,15 +47,15 @@ const STATUS_META: Record<
     badgeClass: "border-amber-400/35 bg-amber-500/10 text-amber-200",
   },
   submitted: {
-    label: "Submitted",
+    label: "Payment Pending Verification",
     description:
-      "Your payment proof has been received and queued for manual organizer verification.",
+      "Your payment proof has been submitted and is pending manual verification by the IQOOXLUCKY organizer.",
     badgeClass: "border-ice-400/35 bg-ice-400/10 text-ice-200",
   },
   under_verification: {
-    label: "Under Verification",
+    label: "Payment Pending Verification",
     description:
-      "Your payment screenshot and UTR are under manual review by the IQOOXLUCKY organizer. Your registration will be confirmed once verified.",
+      "Your payment screenshot and UTR are pending manual verification by the IQOOXLUCKY organizer. Your registration will be confirmed once approved.",
     badgeClass: "border-ice-400/40 bg-ice-500/15 text-ice-100",
   },
   approved: {
@@ -182,8 +182,8 @@ export function UpiPaymentClient({
     setSuccessMsg(null);
 
     const cleanedUtr = utr.trim().toUpperCase();
-    if (!/^[A-Z0-9]{8,30}$/.test(cleanedUtr)) {
-      setError("Enter a valid 8-30 character UTR / UPI Transaction Reference ID.");
+    if (!/^[A-Z0-9]{8,24}$/.test(cleanedUtr)) {
+      setError("Enter a valid 8–24 character UTR / UPI Transaction Reference ID.");
       return;
     }
     if (!file) {
@@ -217,7 +217,7 @@ export function UpiPaymentClient({
       setStatus(payload.status ?? "under_verification");
       setSuccessMsg(
         payload.message ??
-          "Payment proof submitted! Status is now Under Verification until manually approved by the organizer."
+          "Payment Pending Verification — your screenshot and UTR have been submitted for organizer review."
       );
       router.refresh();
     } catch (err) {
@@ -530,7 +530,7 @@ export function UpiPaymentClient({
                 className="w-full rounded-xl border border-white/15 bg-black/60 px-4 py-3 font-mono text-sm uppercase text-white placeholder:text-slate-500 focus:border-ice-400 focus:outline-none"
               />
               <p className="mt-1 text-xs text-slate-400">
-                8–30 alphanumeric characters shown on your UPI receipt. Duplicate UTRs are rejected.
+                8–24 alphanumeric characters shown on your UPI receipt. Duplicate UTRs are rejected.
               </p>
             </div>
 
@@ -600,13 +600,13 @@ export function UpiPaymentClient({
         ) : (
           <div className="mt-6 rounded-2xl border border-ice-400/25 bg-black/40 p-4 text-sm text-slate-200">
             {status === "approved"
-              ? "Your payment has been approved by the organizer. Check your Player Dashboard for schedule and room details."
-              : "Your payment submission is logged and awaiting manual organizer approval. Remember to also share your screenshot with your registered name in the official WhatsApp group above."}
+              ? "Your payment has been approved by the organizer. Your WINTER ARC slot is confirmed."
+              : "Payment Pending Verification — your submission is saved and awaiting manual organizer approval. Make sure your screenshot and registered name are also shared in the official WhatsApp group."}
           </div>
         )}
       </section>
 
-      {/* 14. Existing Dashboard & Tracking Navigation */}
+      {/* 14. Track Registration & Tournament Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-black/40 p-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -615,7 +615,7 @@ export function UpiPaymentClient({
           <p className="mt-0.5 text-sm text-slate-200">
             Save your registration ID{" "}
             <span className="font-mono font-bold text-ice-200">{registrationCode}</span> to
-            check verification updates on Track Registration or your Player Dashboard.
+            check verification updates on Track Registration.
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
@@ -626,10 +626,10 @@ export function UpiPaymentClient({
             Track Registration
           </Link>
           <Link
-            href={isAuthenticatedSession ? "/dashboard" : "/login?redirect=/dashboard"}
+            href={isAuthenticatedSession ? "/dashboard" : "/tournament"}
             className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-wider"
           >
-            {isAuthenticatedSession ? "Go to Player Dashboard" : "Player Login & Dashboard"}
+            {isAuthenticatedSession ? "Player Dashboard" : "View Tournament"}
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
