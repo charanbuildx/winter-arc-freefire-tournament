@@ -1,0 +1,45 @@
+{
+  "name": "winter-arc-tournament",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WINTER ARC — Free Fire Esports Tournament Management Platform",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import ./scripts/register-alias.mjs --test src/lib/__tests__/platform.test.ts"
+  },
+  "dependencies": {
+    "@react-three/drei": "^10.0.0",
+    "@react-three/fiber": "^9.1.0",
+    "@supabase/ssr": "^0.6.1",
+    "@supabase/supabase-js": "^2.49.1",
+    "@types/qrcode": "^1.5.6",
+    "clsx": "^2.1.1",
+    "exceljs": "^4.4.0",
+    "framer-motion": "^12.0.0",
+    "gsap": "^3.12.7",
+    "lucide-react": "^0.475.0",
+    "next": "^15.3.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwind-merge": "^3.0.2",
+    "three": "^0.172.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.0.14",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@types/three": "^0.172.0",
+    "eslint": "^9.22.0",
+    "eslint-config-next": "^15.3.0",
+    "tailwindcss": "^4.0.14",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  }
+}
