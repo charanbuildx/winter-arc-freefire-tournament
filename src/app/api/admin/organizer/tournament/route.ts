@@ -39,6 +39,8 @@ export async function PATCH(request: Request) {
         "individual_fee",
         "squad_fee",
         "squad_size",
+        "solo_slot_limit",
+        "squad_slot_limit",
         "registration_limit",
         "prize_pool",
         "banner_url",

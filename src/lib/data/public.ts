@@ -6,6 +6,8 @@ import {
   isSupabaseConfigured,
   type SupabasePublicConfig,
 } from "@/lib/supabase/config";
+import { computeSlotAvailability, type TournamentSlotBreakdown } from "@/lib/slots";
+import { fetchActiveTournament } from "@/lib/data/tournaments";
 import type {
   Announcement,
   Assets3DConfig,
@@ -30,11 +32,15 @@ export interface PublicRegistrationStats {
   individualCount: number;
   squadCount: number;
   totalPlayers: number;
+  slots: TournamentSlotBreakdown;
 }
 
 export interface PublicSiteBundle {
   supabaseConfigured: boolean;
   supabaseAdminConfigured: boolean;
+  databaseSchemaReady: boolean;
+  databasePermissionDenied: boolean;
+  tournamentFoundInDb: boolean;
   supabasePublicConfig: SupabasePublicConfig | null;
   missingEnv: string[];
   tournament: Tournament;
@@ -88,6 +94,8 @@ const DEFAULT_TOURNAMENT: Tournament = {
   individual_fee: 25,
   squad_fee: 100,
   squad_size: 4,
+  solo_slot_limit: 12,
+  squad_slot_limit: 12,
   registration_limit: 12,
   prize_pool: "₹1,000",
   banner_url: null,
@@ -105,10 +113,9 @@ const DEFAULT_TOURNAMENT: Tournament = {
 
 const DEFAULT_UPI: UpiConfig = {
   upi_id: "",
-  upi_qr_url: "",
-  payee_name: "IQOOXLUCKY — WINTER ARC",
-  instructions:
-    "Scan the official UPI QR code using any UPI app (GPay, PhonePe, Paytm, BHIM). Pay the exact entry fee, enter your UTR / Transaction Reference number, and upload your payment screenshot.",
+  upi_qr_url: "/images/organizer-upi-qr.jpg",
+  payee_name: "JALA LAXMI KARTHIK",
+  instructions: "Scan the QR code using your UPI application and complete your payment.",
 };
 
 const DEFAULT_CONTACT: ContactInfo = {
@@ -225,14 +232,28 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
   const publicConfig = getSupabasePublicConfig();
   const missingEnv = getMissingEnvReport();
 
+  const emptySlots = computeSlotAvailability([], {
+    soloLimit: DEFAULT_TOURNAMENT.solo_slot_limit,
+    squadLimit: DEFAULT_TOURNAMENT.squad_slot_limit,
+  });
+
   if (!configured) {
     return {
       supabaseConfigured: false,
       supabaseAdminConfigured: false,
+      databaseSchemaReady: false,
+      databasePermissionDenied: false,
+      tournamentFoundInDb: false,
       supabasePublicConfig: null,
       missingEnv,
       tournament: DEFAULT_TOURNAMENT,
-      stats: { totalRegistrations: 0, individualCount: 0, squadCount: 0, totalPlayers: 0 },
+      stats: {
+        totalRegistrations: 0,
+        individualCount: 0,
+        squadCount: 0,
+        totalPlayers: 0,
+        slots: emptySlots,
+      },
       announcements: [],
       matches: [],
       leaderboardPreview: [],
@@ -259,10 +280,19 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
     return {
       supabaseConfigured: false,
       supabaseAdminConfigured: adminConfigured,
+      databaseSchemaReady: false,
+      databasePermissionDenied: false,
+      tournamentFoundInDb: false,
       supabasePublicConfig: publicConfig,
       missingEnv,
       tournament: DEFAULT_TOURNAMENT,
-      stats: { totalRegistrations: 0, individualCount: 0, squadCount: 0, totalPlayers: 0 },
+      stats: {
+        totalRegistrations: 0,
+        individualCount: 0,
+        squadCount: 0,
+        totalPlayers: 0,
+        slots: emptySlots,
+      },
       announcements: [],
       matches: [],
       leaderboardPreview: [],
@@ -281,18 +311,15 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
     };
   }
 
-  const [tourRes, settingsRes] = await Promise.all([
-    db
-      .from("tournaments")
-      .select("*")
-      .neq("status", "draft")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+  const [tourLookup, settingsRes] = await Promise.all([
+    fetchActiveTournament(db),
     db.from("site_settings").select("setting_key, setting_value"),
   ]);
 
-  const rawTournament = tourRes.data as Tournament | null;
+  const rawTournament = tourLookup.tournament;
+  const databaseSchemaReady = tourLookup.reason !== "schema_missing";
+  const databasePermissionDenied = tourLookup.reason === "permission_denied";
+  const tournamentFoundInDb = Boolean(rawTournament);
   const tournament: Tournament = rawTournament
     ? {
         ...DEFAULT_TOURNAMENT,
@@ -314,6 +341,10 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
     individualCount: 0,
     squadCount: 0,
     totalPlayers: 0,
+    slots: computeSlotAvailability([], {
+      soloLimit: tournament.solo_slot_limit,
+      squadLimit: tournament.squad_slot_limit,
+    }),
   };
   let announcements: Announcement[] = [];
   let matches: PublicMatch[] = [];
@@ -323,9 +354,8 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
     const [regRes, annRes, matchRes, lbRes] = await Promise.all([
       db
         .from("registrations")
-        .select("registration_type, registration_status")
-        .eq("tournament_id", tournament.id)
-        .neq("registration_status", "cancelled"),
+        .select("registration_type, registration_status, reservation_expires_at")
+        .eq("tournament_id", tournament.id),
       db
         .from("announcements")
         .select("*")
@@ -340,14 +370,21 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
       getPublicLeaderboard(tournament.id),
     ]);
 
-    const rows = regRes.data ?? [];
-    const individualCount = rows.filter((r) => r.registration_type === "individual").length;
-    const squadCount = rows.filter((r) => r.registration_type === "squad").length;
+    const rows = (regRes.data ?? []) as {
+      registration_type: "individual" | "squad";
+      registration_status: "pending_payment" | "under_verification" | "approved" | "rejected" | "cancelled";
+      reservation_expires_at: string | null;
+    }[];
+    const slots = computeSlotAvailability(rows, {
+      soloLimit: tournament.solo_slot_limit,
+      squadLimit: tournament.squad_slot_limit,
+    });
     stats = {
-      totalRegistrations: rows.length,
-      individualCount,
-      squadCount,
-      totalPlayers: individualCount + squadCount * (tournament.squad_size || 4),
+      totalRegistrations: slots.solo.occupied + slots.squad.occupied,
+      individualCount: slots.solo.occupied,
+      squadCount: slots.squad.occupied,
+      totalPlayers: slots.solo.occupied + slots.squad.occupied * (tournament.squad_size || 4),
+      slots,
     };
     announcements = (annRes.data as Announcement[]) ?? [];
     matches = (matchRes.data as PublicMatch[]) ?? [];
@@ -359,6 +396,9 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
   return {
     supabaseConfigured: true,
     supabaseAdminConfigured: adminConfigured,
+    databaseSchemaReady,
+    databasePermissionDenied,
+    tournamentFoundInDb,
     supabasePublicConfig: publicConfig,
     missingEnv,
     tournament,

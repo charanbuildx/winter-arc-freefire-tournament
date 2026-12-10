@@ -118,7 +118,10 @@ export class UpiQrManualProvider implements PaymentProvider {
 
     await adminDb
       .from("registrations")
-      .update({ registration_status: "under_verification" })
+      .update({
+        registration_status: "under_verification",
+        reservation_expires_at: null,
+      })
       .eq("id", reg.id);
 
     await adminDb.from("payment_events").insert({

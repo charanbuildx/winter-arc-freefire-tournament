@@ -100,10 +100,12 @@ export function isServiceRoleConfigured(): boolean {
 
 export function getMissingEnvReport(): string[] {
   const missing: string[] = [];
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
+  const pubCfg = getSupabasePublicConfig();
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || pubCfg?.url || "";
   const pubKey =
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    pubCfg?.anonKey ||
     "";
 
   if (!isValidSupabaseUrl(url)) {

@@ -22,7 +22,6 @@ import {
   CheckCircle2,
   HelpCircle,
   Crosshair,
-  Flame,
   Swords,
   Award,
 } from "lucide-react";
@@ -123,9 +122,8 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
     return () => ctx.revert();
   }, [prefersReducedMotion, liteMode]);
 
-  const totalSlots = tournament.registration_limit;
-  const availableSlots =
-    totalSlots !== null ? Math.max(0, totalSlots - stats.totalRegistrations) : null;
+  const soloSlots = stats.slots.solo;
+  const squadSlots = stats.slots.squad;
   const bannerImage =
     tournamentVisuals.banner_image_url ||
     visualSections.hero.banner_image_url ||
@@ -291,11 +289,27 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Slots / Available</span>
-                  <span className="font-mono-code font-semibold text-sky-300">
-                    {totalSlots !== null
-                      ? `${totalSlots} Slots (${availableSlots} left)`
-                      : "Unlimited"}
+                  <span className="text-slate-400">Solo Slots Available</span>
+                  <span
+                    className={`font-mono-code font-semibold ${
+                      soloSlots.soldOut ? "text-rose-300" : "text-sky-300"
+                    }`}
+                  >
+                    {soloSlots.soldOut
+                      ? `SOLD OUT (${soloSlots.limit})`
+                      : `${soloSlots.available} / ${soloSlots.limit}`}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Squad Slots Available</span>
+                  <span
+                    className={`font-mono-code font-semibold ${
+                      squadSlots.soldOut ? "text-rose-300" : "text-sky-300"
+                    }`}
+                  >
+                    {squadSlots.soldOut
+                      ? `SOLD OUT (${squadSlots.limit})`
+                      : `${squadSlots.available} / ${squadSlots.limit}`}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -310,28 +324,36 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
         </div>
       </section>
 
-      {/* LIVE TOURNAMENT OVERVIEW & STATS */}
+      {/* LIVE TOURNAMENT OVERVIEW & STATS (INDEPENDENT SOLO & SQUAD LIMITS) */}
       <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           {[
             {
-              label: "Total Slots",
-              value: totalSlots !== null ? totalSlots : "∞",
-              icon: Shield,
+              label: "Solo Slots Available",
+              value: soloSlots.soldOut
+                ? "SOLD OUT"
+                : `${soloSlots.available} / ${soloSlots.limit}`,
+              sub: `${soloSlots.occupied} registered • ₹${tournament.individual_fee}`,
+              icon: User,
             },
             {
-              label: "Available Slots",
-              value: availableSlots !== null ? availableSlots : "Unlimited",
-              icon: Flame,
+              label: "Squad Slots Available",
+              value: squadSlots.soldOut
+                ? "SOLD OUT"
+                : `${squadSlots.available} / ${squadSlots.limit}`,
+              sub: `${squadSlots.occupied} squads registered • ₹${tournament.squad_fee}`,
+              icon: Users,
             },
             {
               label: "Registered Entries",
               value: stats.totalRegistrations,
-              icon: Users,
+              sub: "Solo + Squad active entries",
+              icon: Shield,
             },
             {
               label: "Total Players",
               value: stats.totalPlayers,
+              sub: `Prize Pool: ${tournament.prize_pool || "₹1,000"}`,
               icon: Gamepad2,
             },
           ].map((item, idx) => (
@@ -349,9 +371,10 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
                 </span>
                 <item.icon className="h-4 w-4 text-sky-300" strokeWidth={2.2} />
               </div>
-              <p className="mt-3 font-mono-code text-2xl font-bold text-white sm:text-4xl">
+              <p className="mt-3 font-mono-code text-2xl font-bold text-white sm:text-3xl">
                 {item.value}
               </p>
+              <p className="mt-1 text-[11px] text-slate-400">{item.sub}</p>
             </motion.div>
           ))}
         </div>
@@ -402,12 +425,49 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
                 <CheckCircle2 className="h-4 w-4 text-sky-300" /> Player Dashboard & Room Credentials
               </li>
             </ul>
-            <Link
-              href="/register/individual"
-              className="btn-silver mt-6 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-5 py-3 text-sm font-semibold uppercase tracking-wider"
-            >
-              Register Individual ({formatINR(tournament.individual_fee)})
-            </Link>
+            <div className="mt-5 rounded-xl border border-white/10 bg-black/45 p-4">
+              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider">
+                <span className={soloSlots.soldOut ? "text-rose-300" : "text-sky-200"}>
+                  {soloSlots.soldOut
+                    ? `SOLD OUT (${soloSlots.limit} / ${soloSlots.limit})`
+                    : `${soloSlots.available} / ${soloSlots.limit} SOLO SLOTS AVAILABLE`}
+                </span>
+                <span className="font-mono-code text-slate-300">
+                  {soloSlots.occupied}/{soloSlots.limit}
+                </span>
+              </div>
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    soloSlots.soldOut
+                      ? "bg-rose-500"
+                      : "bg-gradient-to-r from-sky-400 to-cyan-300"
+                  }`}
+                  style={{ width: `${soloSlots.percentUsed}%` }}
+                />
+              </div>
+              <div className="mt-2 flex justify-between text-[11px] text-slate-400">
+                <span>Total Slots: {soloSlots.limit}</span>
+                <span>Registered: {soloSlots.occupied}</span>
+                <span>Available: {soloSlots.available}</span>
+              </div>
+            </div>
+            {soloSlots.soldOut ? (
+              <button
+                type="button"
+                disabled
+                className="mt-6 inline-flex min-h-[48px] w-full cursor-not-allowed items-center justify-center rounded-xl border border-rose-400/35 bg-rose-500/15 px-5 py-3 text-sm font-bold uppercase tracking-wider text-rose-200"
+              >
+                SOLD OUT — SOLO SLOTS FULL
+              </button>
+            ) : (
+              <Link
+                href="/register/individual"
+                className="btn-silver mt-6 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-5 py-3 text-sm font-semibold uppercase tracking-wider"
+              >
+                Register Individual ({formatINR(tournament.individual_fee)})
+              </Link>
+            )}
           </div>
 
           <div className="glass-panel glass-panel-hover rounded-2xl border-sky-400/35 p-7">
@@ -437,12 +497,49 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
                 <CheckCircle2 className="h-4 w-4 text-sky-300" /> Single {formatINR(tournament.squad_fee)} UPI QR Verification
               </li>
             </ul>
-            <Link
-              href="/register/squad"
-              className="btn-frost mt-6 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-5 py-3 text-sm uppercase tracking-wider"
-            >
-              Register Squad ({formatINR(tournament.squad_fee)})
-            </Link>
+            <div className="mt-5 rounded-xl border border-white/10 bg-black/45 p-4">
+              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider">
+                <span className={squadSlots.soldOut ? "text-rose-300" : "text-sky-200"}>
+                  {squadSlots.soldOut
+                    ? `SOLD OUT (${squadSlots.limit} / ${squadSlots.limit})`
+                    : `${squadSlots.available} / ${squadSlots.limit} SQUAD SLOTS AVAILABLE`}
+                </span>
+                <span className="font-mono-code text-slate-300">
+                  {squadSlots.occupied}/{squadSlots.limit}
+                </span>
+              </div>
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    squadSlots.soldOut
+                      ? "bg-rose-500"
+                      : "bg-gradient-to-r from-sky-400 to-cyan-300"
+                  }`}
+                  style={{ width: `${squadSlots.percentUsed}%` }}
+                />
+              </div>
+              <div className="mt-2 flex justify-between text-[11px] text-slate-400">
+                <span>Total Slots: {squadSlots.limit}</span>
+                <span>Registered: {squadSlots.occupied}</span>
+                <span>Available: {squadSlots.available}</span>
+              </div>
+            </div>
+            {squadSlots.soldOut ? (
+              <button
+                type="button"
+                disabled
+                className="mt-6 inline-flex min-h-[48px] w-full cursor-not-allowed items-center justify-center rounded-xl border border-rose-400/35 bg-rose-500/15 px-5 py-3 text-sm font-bold uppercase tracking-wider text-rose-200"
+              >
+                SOLD OUT — SQUAD SLOTS FULL
+              </button>
+            ) : (
+              <Link
+                href="/register/squad"
+                className="btn-frost mt-6 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-5 py-3 text-sm uppercase tracking-wider"
+              >
+                Register Squad ({formatINR(tournament.squad_fee)})
+              </Link>
+            )}
           </div>
         </div>
       </section>
@@ -785,6 +882,7 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
         onClose={() => setRegModalOpen(false)}
         individualFee={tournament.individual_fee}
         squadFee={tournament.squad_fee}
+        slots={stats.slots}
       />
     </>
   );

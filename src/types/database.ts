@@ -75,6 +75,8 @@ export interface Tournament {
   individual_fee: number;
   squad_fee: number;
   squad_size: number;
+  solo_slot_limit?: number | null;
+  squad_slot_limit?: number | null;
   registration_limit: number | null;
   prize_pool: string | null;
   banner_url?: string | null;
@@ -101,6 +103,7 @@ export interface Registration {
   age_confirmed: boolean;
   amount: number;
   registration_status: RegistrationStatus;
+  reservation_expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -2,9 +2,16 @@ import { NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
 import { isServiceRoleConfigured } from "@/lib/supabase/config";
 import { getCurrentProfile, logActivity } from "@/lib/auth/guards";
+import { getVerifiedCheckoutCookie } from "@/lib/auth/checkout-token";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { upiPaymentProofSchema } from "@/lib/validators/registration";
 import { getPaymentProvider } from "@/lib/payments/provider";
+
+const ALLOWED_MIME_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
@@ -23,13 +30,82 @@ export async function POST(request: Request) {
     );
   }
 
+  const contentType = request.headers.get("content-type") || "";
+  const adminDb = createAdminSupabaseClient()!;
+
+  let registrationCode = "";
+  let utrNumber = "";
+  let screenshotPath = "";
+  let uploadedFile: File | null = null;
+
+  if (contentType.includes("multipart/form-data")) {
+    const formData = await request.formData();
+    registrationCode = String(formData.get("registration_code") || "").trim().toUpperCase();
+    utrNumber = String(formData.get("utr_number") || "").trim().toUpperCase();
+    const rawFile = formData.get("screenshot");
+    if (rawFile instanceof File && rawFile.size > 0) {
+      uploadedFile = rawFile;
+    }
+  } else {
+    const body = await request.json().catch(() => null);
+    registrationCode = String(body?.registration_code || "").trim().toUpperCase();
+    utrNumber = String(body?.utr_number || "").trim().toUpperCase();
+    screenshotPath = String(body?.screenshot_path || "").trim();
+  }
+
+  // Authorize via authenticated session OR signed HttpOnly checkout cookie for this exact registration
   const auth = await getCurrentProfile();
-  if (!auth) {
+  const checkout = await getVerifiedCheckoutCookie(registrationCode);
+  const actingUserId = auth?.userId ?? checkout?.userId ?? null;
+
+  if (!actingUserId) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
 
-  const body = await request.json().catch(() => null);
-  const parsed = upiPaymentProofSchema.safeParse(body);
+  if (uploadedFile) {
+    const ext = ALLOWED_MIME_EXT[uploadedFile.type];
+    if (!ext) {
+      return NextResponse.json(
+        { error: "Only PNG, JPEG, or WEBP payment screenshots are allowed." },
+        { status: 400 }
+      );
+    }
+    if (uploadedFile.size > 5 * 1024 * 1024) {
+      return NextResponse.json(
+        { error: "Screenshot must be 5 MB or smaller." },
+        { status: 400 }
+      );
+    }
+
+    const storagePath = `${actingUserId}/${registrationCode}-${Date.now()}.${ext}`;
+    const bytes = new Uint8Array(await uploadedFile.arrayBuffer());
+    const { error: uploadErr } = await adminDb.storage
+      .from("payment-screenshots")
+      .upload(storagePath, bytes, {
+        contentType: uploadedFile.type,
+        upsert: false,
+      });
+
+    if (uploadErr) {
+      return NextResponse.json(
+        { error: `Screenshot upload failed: ${uploadErr.message}` },
+        { status: 400 }
+      );
+    }
+    screenshotPath = storagePath;
+  } else if (!screenshotPath.startsWith(`${actingUserId}/`)) {
+    return NextResponse.json(
+      { error: "Invalid screenshot storage path ownership." },
+      { status: 403 }
+    );
+  }
+
+  const parsed = upiPaymentProofSchema.safeParse({
+    registration_code: registrationCode,
+    utr_number: utrNumber,
+    screenshot_path: screenshotPath,
+  });
+
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message || "Invalid payment proof details" },
@@ -37,26 +113,17 @@ export async function POST(request: Request) {
     );
   }
 
-  // Enforce private storage folder isolation: screenshot_path must begin with user's own UUID
-  if (!parsed.data.screenshot_path.startsWith(`${auth.userId}/`)) {
-    return NextResponse.json(
-      { error: "Invalid screenshot storage path ownership." },
-      { status: 403 }
-    );
-  }
-
   try {
-    const adminDb = createAdminSupabaseClient()!;
     const provider = getPaymentProvider("upi_qr");
     const result = await provider.submitProof(adminDb, {
       registrationCode: parsed.data.registration_code.toUpperCase(),
-      userId: auth.userId,
+      userId: actingUserId,
       utrNumber: parsed.data.utr_number,
       screenshotPath: parsed.data.screenshot_path,
     });
 
     await logActivity({
-      userId: auth.userId,
+      userId: actingUserId,
       action: "upi_proof_submitted",
       entityType: "payment",
       entityId: parsed.data.registration_code.toUpperCase(),

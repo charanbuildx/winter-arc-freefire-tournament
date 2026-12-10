@@ -15,6 +15,7 @@ export default async function SquadRegistrationPage() {
         defaultEmail={auth?.profile.email ?? null}
         defaultName={auth?.profile.full_name ?? null}
         ageLabel={bundle.registrationFormConfig.min_age_label}
+        slots={bundle.stats.slots.squad}
       />
     </AppShell>
   );

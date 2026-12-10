@@ -1,13 +1,151 @@
 import { NextResponse } from "next/server";
-import { createAdminSupabaseClient } from "@/lib/supabase/server";
+import { createAdminSupabaseClient, createServerSupabaseClient } from "@/lib/supabase/server";
 import { getMissingEnvReport, isServiceRoleConfigured } from "@/lib/supabase/config";
 import { getCurrentProfile, logActivity } from "@/lib/auth/guards";
+import { CHECKOUT_COOKIE_NAME, createCheckoutToken } from "@/lib/auth/checkout-token";
+import { fetchActiveTournament } from "@/lib/data/tournaments";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   individualRegistrationSchema,
   normalizePhone,
   squadRegistrationSchema,
 } from "@/lib/validators/registration";
+
+interface InlineAuthPayload {
+  mode: "signup" | "signin";
+  password?: string;
+}
+
+async function resolveOrProvisionUser(params: {
+  email: string;
+  fullName: string;
+  phone: string;
+  origin: string;
+  inlineAuth?: InlineAuthPayload;
+}): Promise<{ userId: string } | NextResponse> {
+  const existingAuth = await getCurrentProfile();
+  if (existingAuth) {
+    return { userId: existingAuth.userId };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const adminDb = createAdminSupabaseClient();
+  if (!supabase || !adminDb) {
+    return NextResponse.json(
+      { error: "Supabase authentication client is not configured." },
+      { status: 503 }
+    );
+  }
+
+  const password = params.inlineAuth?.password?.trim() || "";
+  if (password.length < 8) {
+    return NextResponse.json(
+      { error: "Please enter an account password (minimum 8 characters) to continue." },
+      { status: 400 }
+    );
+  }
+
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const mode = params.inlineAuth?.mode ?? "signup";
+
+  if (mode === "signin") {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: normalizedEmail,
+      password,
+    });
+    if (error || !data.user) {
+      return NextResponse.json(
+        { error: error?.message || "Invalid email or password." },
+        { status: 401 }
+      );
+    }
+    await ensurePlayerProfile(adminDb, data.user.id, normalizedEmail, params.fullName, params.phone);
+    return { userId: data.user.id };
+  }
+
+  // New user signup path: preserves Supabase email confirmation without interrupting redirect to payment
+  const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+    email: normalizedEmail,
+    password,
+    options: {
+      data: {
+        full_name: params.fullName,
+        phone: params.phone,
+      },
+      emailRedirectTo: `${params.origin}/auth/callback`,
+    },
+  });
+
+  // Detect existing account (either error or Supabase obfuscated response with empty identities)
+  const isDuplicateUser =
+    Boolean(signUpErr?.message.toLowerCase().includes("already registered")) ||
+    (Boolean(signUpData?.user) &&
+      Array.isArray(signUpData.user?.identities) &&
+      signUpData.user!.identities!.length === 0);
+
+  if (isDuplicateUser) {
+    // Allow seamless continuation ONLY if the user's password matches their existing account
+    const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+      email: normalizedEmail,
+      password,
+    });
+    if (!signInErr && signInData.user) {
+      await ensurePlayerProfile(
+        adminDb,
+        signInData.user.id,
+        normalizedEmail,
+        params.fullName,
+        params.phone
+      );
+      return { userId: signInData.user.id };
+    }
+    return NextResponse.json(
+      {
+        error:
+          "An account with this email already exists. Switch to Existing Login and enter your account password.",
+        code: "EMAIL_EXISTS",
+      },
+      { status: 409 }
+    );
+  }
+
+  if (signUpErr || !signUpData.user) {
+    return NextResponse.json(
+      { error: signUpErr?.message || "Unable to create player account." },
+      { status: 400 }
+    );
+  }
+
+  await ensurePlayerProfile(
+    adminDb,
+    signUpData.user.id,
+    normalizedEmail,
+    params.fullName,
+    params.phone
+  );
+
+  return { userId: signUpData.user.id };
+}
+
+async function ensurePlayerProfile(
+  adminDb: NonNullable<ReturnType<typeof createAdminSupabaseClient>>,
+  userId: string,
+  email: string,
+  fullName: string,
+  phone: string
+) {
+  await adminDb.from("profiles").upsert(
+    {
+      id: userId,
+      email,
+      full_name: fullName,
+      phone,
+      role: "player",
+      is_active: true,
+    },
+    { onConflict: "id", ignoreDuplicates: false }
+  );
+}
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
@@ -29,32 +167,54 @@ export async function POST(request: Request) {
     );
   }
 
-  const auth = await getCurrentProfile();
-  if (!auth) {
-    return NextResponse.json(
-      { error: "Please sign in or create an account to submit your tournament registration." },
-      { status: 401 }
-    );
-  }
-
   const body = await request.json().catch(() => null);
   if (!body || (body.type !== "individual" && body.type !== "squad")) {
     return NextResponse.json({ error: "Invalid registration category." }, { status: 400 });
   }
 
   const adminDb = createAdminSupabaseClient()!;
+  const origin = new URL(request.url).origin;
 
-  const { data: tournament, error: tourErr } = await adminDb
-    .from("tournaments")
-    .select("*")
-    .neq("status", "draft")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const tourLookup = await fetchActiveTournament(adminDb);
 
-  if (tourErr || !tournament) {
+  if (tourLookup.reason === "schema_missing") {
     return NextResponse.json(
-      { error: "Active tournament configuration was not found in database." },
+      {
+        error:
+          "Supabase database tables are not initialized yet (missing public.tournaments). Run supabase/setup_complete.sql in Supabase SQL Editor, then try again.",
+        code: "SCHEMA_NOT_INITIALIZED",
+      },
+      { status: 503 }
+    );
+  }
+
+  if (tourLookup.reason === "permission_denied") {
+    return NextResponse.json(
+      {
+        error:
+          "Database role permissions are missing on public tables (42501: permission denied). Run supabase/migrations/007_schema_grants_for_roles.sql in Supabase SQL Editor, then try again.",
+        code: "DB_PERMISSION_DENIED",
+      },
+      { status: 503 }
+    );
+  }
+
+  if (tourLookup.reason === "query_error") {
+    return NextResponse.json(
+      {
+        error: `Failed to load tournament configuration from Supabase: ${tourLookup.errorMessage ?? "Unknown database error"}`,
+      },
+      { status: 500 }
+    );
+  }
+
+  const tournament = tourLookup.tournament;
+  if (!tournament) {
+    return NextResponse.json(
+      {
+        error:
+          "Active tournament configuration was not found in database. Seed WINTER ARC 2026 via supabase/migrations/006_ensure_active_tournament.sql or publish a tournament from Admin Dashboard.",
+      },
       { status: 404 }
     );
   }
@@ -70,19 +230,24 @@ export async function POST(request: Request) {
 
     const d = parsed.data;
     const normalizedPhone = normalizePhone(d.phone);
+    const userRes = await resolveOrProvisionUser({
+      email: d.email,
+      fullName: d.full_name,
+      phone: normalizedPhone,
+      origin,
+      inlineAuth: body.auth,
+    });
+    if (userRes instanceof NextResponse) return userRes;
 
-    // Sync profile details & optional avatar
-    await adminDb
-      .from("profiles")
-      .update({
-        full_name: d.full_name,
-        phone: normalizedPhone,
-        ...(d.avatar_url ? { avatar_url: d.avatar_url } : {}),
-      })
-      .eq("id", auth.userId);
+    if (d.avatar_url) {
+      await adminDb
+        .from("profiles")
+        .update({ avatar_url: d.avatar_url })
+        .eq("id", userRes.userId);
+    }
 
     const { data, error } = await adminDb.rpc("create_tournament_registration", {
-      p_user_id: auth.userId,
+      p_user_id: userRes.userId,
       p_tournament_id: tournament.id,
       p_registration_type: "individual",
       p_player_name: d.full_name,
@@ -103,14 +268,18 @@ export async function POST(request: Request) {
 
     const row = Array.isArray(data) ? data[0] : data;
     await logActivity({
-      userId: auth.userId,
+      userId: userRes.userId,
       action: "registration_created",
       entityType: "registration",
       entityId: row?.registration_code,
       metadata: { type: "individual", amount: row?.amount },
     });
 
-    return NextResponse.json(row, { status: 201 });
+    return attachCheckoutCookie(
+      NextResponse.json(row, { status: 201 }),
+      userRes.userId,
+      row?.registration_code
+    );
   }
 
   // Squad registration
@@ -124,6 +293,15 @@ export async function POST(request: Request) {
 
   const d = parsed.data;
   const captainPhone = normalizePhone(d.captain_phone);
+
+  const userRes = await resolveOrProvisionUser({
+    email: d.captain_email,
+    fullName: d.captain_name,
+    phone: captainPhone,
+    origin,
+    inlineAuth: body.auth,
+  });
+  if (userRes instanceof NextResponse) return userRes;
 
   const members = [
     {
@@ -153,7 +331,7 @@ export async function POST(request: Request) {
   ];
 
   const { data, error } = await adminDb.rpc("create_tournament_registration", {
-    p_user_id: auth.userId,
+    p_user_id: userRes.userId,
     p_tournament_id: tournament.id,
     p_registration_type: "squad",
     p_player_name: d.captain_name,
@@ -174,14 +352,37 @@ export async function POST(request: Request) {
 
   const row = Array.isArray(data) ? data[0] : data;
   await logActivity({
-    userId: auth.userId,
+    userId: userRes.userId,
     action: "registration_created",
     entityType: "registration",
     entityId: row?.registration_code,
     metadata: { type: "squad", squad_name: d.squad_name, amount: row?.amount },
   });
 
-  return NextResponse.json(row, { status: 201 });
+  return attachCheckoutCookie(
+    NextResponse.json(row, { status: 201 }),
+    userRes.userId,
+    row?.registration_code
+  );
+}
+
+function attachCheckoutCookie(
+  response: NextResponse,
+  userId: string,
+  registrationCode: string | undefined
+): NextResponse {
+  if (!registrationCode) return response;
+  const token = createCheckoutToken(userId, registrationCode);
+  if (token) {
+    response.cookies.set(CHECKOUT_COOKIE_NAME, token, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 2 * 60 * 60,
+    });
+  }
+  return response;
 }
 
 function mapPgRegistrationError(message: string): string {

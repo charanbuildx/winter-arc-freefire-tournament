@@ -18,6 +18,8 @@ INSERT INTO public.tournaments (
   individual_fee,
   squad_fee,
   squad_size,
+  solo_slot_limit,
+  squad_slot_limit,
   registration_limit,
   prize_pool,
   status,
@@ -37,6 +39,8 @@ VALUES (
   25,
   100,
   4,
+  12,
+  12,
   12,
   '₹1,000',
   'registration_open',
@@ -72,9 +76,9 @@ VALUES
     'upi_config',
     '{
       "upi_id": "",
-      "upi_qr_url": "",
-      "payee_name": "IQOOXLUCKY — WINTER ARC",
-      "instructions": "Scan the official UPI QR code using any UPI app (GPay, PhonePe, Paytm, BHIM). Pay the exact entry fee (₹25 Individual / ₹100 Squad), enter your UTR / Transaction Reference number, and upload your payment screenshot."
+      "upi_qr_url": "/images/organizer-upi-qr.jpg",
+      "payee_name": "JALA LAXMI KARTHIK",
+      "instructions": "Scan the QR code using your UPI application and complete your payment."
     }'::jsonb,
     false
   ),

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { CheckCircle2, Clock, ArrowRight } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
 import { getPageContext } from "@/lib/data/page-context";
+import { getVerifiedCheckoutCookie } from "@/lib/auth/checkout-token";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
 import { formatINR } from "@/lib/utils";
 
@@ -15,14 +16,14 @@ export default async function ConfirmationPage({
 }) {
   const { code } = await params;
   const { bundle, auth, userRole, userEmail } = await getPageContext();
+  const normalizedCode = code.toUpperCase();
+  const checkout = await getVerifiedCheckoutCookie(normalizedCode);
 
-  if (!auth) {
+  if (!auth && !checkout) {
     redirect(`/login?redirect=/confirmation/${encodeURIComponent(code)}`);
   }
 
   const adminDb = createAdminSupabaseClient();
-  const normalizedCode = code.toUpperCase();
-
   const reg = adminDb
     ? (
         await adminDb
@@ -33,12 +34,15 @@ export default async function ConfirmationPage({
       ).data
     : null;
 
-  const isAdmin = auth.profile.role === "organizer" || auth.profile.role === "super_admin";
-  if (!reg || (reg.user_id !== auth.userId && !isAdmin)) {
+  const isAdmin = auth?.profile.role === "organizer" || auth?.profile.role === "super_admin";
+  const ownsSession = Boolean(auth && reg && reg.user_id === auth.userId);
+  const ownsCheckout = Boolean(checkout && reg && reg.user_id === checkout.userId);
+
+  if (!reg || (!ownsSession && !ownsCheckout && !isAdmin)) {
     return (
       <AppShell bundle={bundle} userRole={userRole} userEmail={userEmail}>
         <div className="mx-auto max-w-xl px-4 py-16 text-center text-sm text-slate-300">
-          Registration confirmation not found for this account.
+          Registration confirmation not found for this session.
         </div>
       </AppShell>
     );
@@ -61,7 +65,7 @@ export default async function ConfirmationPage({
           <p className="mt-2 text-sm text-slate-400">
             {isApproved
               ? "Your entry has been approved by the tournament organizer."
-              : "Your registration is saved and your UPI proof is awaiting manual organizer verification."}
+              : "Your registration is saved and your payment proof is Under Verification by the organizer."}
           </p>
 
           <div className="mt-6 rounded-2xl border border-slate-200/10 bg-white/[0.03] p-5 text-left text-sm">
@@ -99,10 +103,10 @@ export default async function ConfirmationPage({
 
           <div className="mt-7 flex flex-wrap justify-center gap-3">
             <Link
-              href="/dashboard"
+              href={auth ? "/dashboard" : "/login?redirect=/dashboard"}
               className="btn-frost inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm uppercase tracking-wider"
             >
-              <span>Open Player Dashboard</span>
+              <span>{auth ? "Open Player Dashboard" : "Sign In for Player Dashboard"}</span>
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link href="/track" className="btn-silver rounded-xl px-5 py-3 text-sm font-semibold">

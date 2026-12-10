@@ -12,10 +12,12 @@ export default async function IndividualRegistrationPage() {
       <IndividualForm
         fee={bundle.tournament.individual_fee}
         isAuthenticated={Boolean(auth)}
+        userId={auth?.userId ?? null}
         defaultEmail={auth?.profile.email ?? null}
         defaultName={auth?.profile.full_name ?? null}
         ageLabel={bundle.registrationFormConfig.min_age_label}
         requireStateCity={bundle.registrationFormConfig.require_state_city}
+        slots={bundle.stats.slots.solo}
       />
     </AppShell>
   );

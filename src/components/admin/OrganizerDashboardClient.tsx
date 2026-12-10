@@ -26,6 +26,7 @@ import { createClient } from "@/lib/supabase/client";
 import { SignOutButton } from "@/components/ui/SignOutButton";
 import { DirectVisualEditor } from "@/components/admin/DirectVisualEditor";
 import { calculateRevenueStats } from "@/lib/revenue";
+import { computeSlotAvailability } from "@/lib/slots";
 import { formatINR, formatISTDateTime } from "@/lib/utils";
 import type {
   Announcement,
@@ -123,6 +124,8 @@ export function OrganizerDashboardClient({
     individual_fee: tournament.individual_fee,
     squad_fee: tournament.squad_fee,
     squad_size: tournament.squad_size,
+    solo_slot_limit: tournament.solo_slot_limit ?? 12,
+    squad_slot_limit: tournament.squad_slot_limit ?? 12,
     registration_limit: tournament.registration_limit ? String(tournament.registration_limit) : "",
     prize_pool: tournament.prize_pool ?? "",
     status: tournament.status,
@@ -180,10 +183,22 @@ export function OrganizerDashboardClient({
     [normalizedRows, tournament.individual_fee, tournament.squad_fee, tournament.squad_size]
   );
 
-  const availableSlots =
-    tournament.registration_limit !== null
-      ? Math.max(0, tournament.registration_limit - stats.totalRegistrations)
-      : "Unlimited";
+  const slotBreakdown = useMemo(
+    () =>
+      computeSlotAvailability(
+        normalizedRows.map((r) => ({
+          registration_type: r.registration_type,
+          registration_status: r.registration_status,
+          reservation_expires_at: r.reservation_expires_at ?? null,
+        })),
+        {
+          soloLimit: tournament.solo_slot_limit ?? 12,
+          squadLimit: tournament.squad_slot_limit ?? 12,
+        }
+      ),
+    [normalizedRows, tournament.solo_slot_limit, tournament.squad_slot_limit]
+  );
+
   const pendingRevenue = Math.max(0, stats.totalExpectedRevenue - stats.totalCollectedRevenue);
 
   // Detect duplicate UTR strings across active payments
@@ -383,6 +398,8 @@ export function OrganizerDashboardClient({
             individual_fee: Number(tourForm.individual_fee),
             squad_fee: Number(tourForm.squad_fee),
             squad_size: Number(tourForm.squad_size),
+            solo_slot_limit: Math.max(1, Number(tourForm.solo_slot_limit || 12)),
+            squad_slot_limit: Math.max(1, Number(tourForm.squad_slot_limit || 12)),
             registration_limit: tourForm.registration_limit
               ? Number(tourForm.registration_limit)
               : null,
@@ -585,16 +602,70 @@ export function OrganizerDashboardClient({
       {/* TAB 1: OVERVIEW & REVENUE */}
       {tab === "overview" && (
         <div className="mt-6 space-y-6">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="glass-panel rounded-2xl border-sky-400/25 p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                    Solo Slots (Max {slotBreakdown.solo.limit})
+                  </p>
+                  <p className="mt-1 font-mono-code text-2xl font-bold text-white">
+                    {slotBreakdown.solo.soldOut
+                      ? `SOLD OUT (${slotBreakdown.solo.occupied}/${slotBreakdown.solo.limit})`
+                      : `${slotBreakdown.solo.available} Available (${slotBreakdown.solo.occupied} Occupied)`}
+                  </p>
+                </div>
+                <span className="font-mono-code text-sm font-bold text-sky-200">
+                  {slotBreakdown.solo.percentUsed}%
+                </span>
+              </div>
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full ${
+                    slotBreakdown.solo.soldOut ? "bg-rose-500" : "bg-sky-400"
+                  }`}
+                  style={{ width: `${slotBreakdown.solo.percentUsed}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="glass-panel rounded-2xl border-sky-400/25 p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                    Squad Slots (Max {slotBreakdown.squad.limit})
+                  </p>
+                  <p className="mt-1 font-mono-code text-2xl font-bold text-white">
+                    {slotBreakdown.squad.soldOut
+                      ? `SOLD OUT (${slotBreakdown.squad.occupied}/${slotBreakdown.squad.limit})`
+                      : `${slotBreakdown.squad.available} Available (${slotBreakdown.squad.occupied} Occupied)`}
+                  </p>
+                </div>
+                <span className="font-mono-code text-sm font-bold text-sky-200">
+                  {slotBreakdown.squad.percentUsed}%
+                </span>
+              </div>
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full ${
+                    slotBreakdown.squad.soldOut ? "bg-rose-500" : "bg-sky-400"
+                  }`}
+                  style={{ width: `${slotBreakdown.squad.percentUsed}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
             {[
               { label: "Total Registrations", value: stats.totalRegistrations },
-              { label: "Individual Entries", value: stats.individualRegistrations },
-              { label: "Squad Entries", value: stats.squadRegistrations },
+              { label: "Solo Occupied / Max", value: `${slotBreakdown.solo.occupied} / ${slotBreakdown.solo.limit}` },
+              { label: "Squad Occupied / Max", value: `${slotBreakdown.squad.occupied} / ${slotBreakdown.squad.limit}` },
               { label: "Total Players", value: stats.totalRegisteredPlayers },
-              { label: "Available Slots", value: availableSlots },
-              { label: "Approved Payments", value: stats.approvedPayments },
-              { label: "Pending Payments", value: stats.pendingPayments },
-              { label: "Rejected / Refunded", value: stats.rejectedPayments },
+              { label: "Approved Registrations", value: slotBreakdown.approvedCount },
+              { label: "Pending Payment Regs", value: slotBreakdown.pendingCount },
+              { label: "Rejected Registrations", value: slotBreakdown.rejectedCount },
+              { label: "Expired / Cancelled", value: slotBreakdown.expiredOrCancelledCount },
               { label: "Expected Revenue", value: formatINR(stats.totalExpectedRevenue) },
               { label: "Pending Revenue", value: formatINR(pendingRevenue) },
             ].map((card) => (
@@ -1054,7 +1125,35 @@ export function OrganizerDashboardClient({
               </div>
               <div>
                 <label className="mb-1 block text-xs text-slate-400">
-                  Slot Limit (Blank = Unlimited)
+                  Max Solo Slots
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={tourForm.solo_slot_limit}
+                  onChange={(e) =>
+                    setTourForm({ ...tourForm, solo_slot_limit: Number(e.target.value) })
+                  }
+                  className="input-esports"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  Max Squad Slots
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={tourForm.squad_slot_limit}
+                  onChange={(e) =>
+                    setTourForm({ ...tourForm, squad_slot_limit: Number(e.target.value) })
+                  }
+                  className="input-esports"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  Legacy Combined Limit (Optional)
                 </label>
                 <input
                   type="number"
@@ -1062,7 +1161,7 @@ export function OrganizerDashboardClient({
                   onChange={(e) =>
                     setTourForm({ ...tourForm, registration_limit: e.target.value })
                   }
-                  placeholder="12"
+                  placeholder="Optional"
                   className="input-esports"
                 />
               </div>

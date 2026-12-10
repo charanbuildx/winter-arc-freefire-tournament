@@ -22,6 +22,9 @@ export function AppShell({ bundle, userRole, userEmail, children }: AppShellProp
   const isPrivileged = userRole === "super_admin" || userRole === "organizer";
   const showMaintenanceGate = bundle.maintenance.enabled && userRole !== "super_admin";
   const showEnvWarning = !bundle.supabaseConfigured || !bundle.supabaseAdminConfigured;
+  const showSchemaWarning =
+    !showEnvWarning &&
+    (!bundle.databaseSchemaReady || bundle.databasePermissionDenied || !bundle.tournamentFoundInDb);
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -40,6 +43,20 @@ export function AppShell({ bundle, userRole, userEmail, children }: AppShellProp
                 .env.local
               </code>{" "}
               and restart the server.
+            </span>
+          </span>
+        </div>
+      )}
+      {showSchemaWarning && (
+        <div className="border-b border-amber-400/30 bg-amber-500/10 px-4 py-2 text-center text-xs text-amber-200">
+          <span className="inline-flex flex-wrap items-center justify-center gap-1.5 font-medium">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+            <span>
+              {!bundle.databaseSchemaReady
+                ? "Supabase connected, but database tables (public.tournaments) are not created yet. Run supabase/setup_complete.sql in your Supabase SQL Editor."
+                : bundle.databasePermissionDenied
+                  ? "Supabase tables exist, but role grants are missing (permission denied for table tournaments). Run supabase/migrations/007_schema_grants_for_roles.sql in your Supabase SQL Editor."
+                  : "Database connected, but no active tournament configuration exists in public.tournaments. Run supabase/migrations/006_ensure_active_tournament.sql or publish a tournament from Admin Dashboard."}
             </span>
           </span>
         </div>
@@ -80,6 +97,7 @@ export function AppShell({ bundle, userRole, userEmail, children }: AppShellProp
         onClose={() => setRegModalOpen(false)}
         individualFee={bundle.tournament.individual_fee}
         squadFee={bundle.tournament.squad_fee}
+        slots={bundle.stats.slots}
       />
     </div>
   );
