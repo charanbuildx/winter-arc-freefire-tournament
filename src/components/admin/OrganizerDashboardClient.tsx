@@ -670,7 +670,7 @@ export function OrganizerDashboardClient({
               { label: "Approved Registrations", value: slotBreakdown.approvedCount },
               { label: "Pending Payment Regs", value: slotBreakdown.pendingCount },
               { label: "Rejected Registrations", value: slotBreakdown.rejectedCount },
-              { label: "Expired / Cancelled", value: slotBreakdown.expiredOrCancelledCount },
+              { label: "Cancelled Registrations", value: slotBreakdown.expiredOrCancelledCount },
               { label: "Expected Revenue", value: formatINR(stats.totalExpectedRevenue) },
               { label: "Pending Revenue", value: formatINR(pendingRevenue) },
             ].map((card) => (

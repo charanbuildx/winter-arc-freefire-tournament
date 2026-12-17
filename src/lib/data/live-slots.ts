@@ -72,17 +72,8 @@ export async function fetchLiveSlotSnapshot(
     tournament = lookup.tournament;
   }
 
-  // Expire stale unpaid reservations cleanly so DB state stays consistent across all visitors
-  if (adminDb) {
-    await adminDb
-      .from("registrations")
-      .update({ registration_status: "cancelled" })
-      .eq("tournament_id", tournament.id)
-      .eq("registration_status", "pending_payment")
-      .not("reservation_expires_at", "is", null)
-      .lte("reservation_expires_at", new Date().toISOString());
-  }
-
+  // Slot occupation persists immediately upon registration regardless of payment verification
+  // status; never auto-cancel unpaid registrations during availability reads.
   const { data: regRows, error: regErr } = await db
     .from("registrations")
     .select("registration_type, registration_status, reservation_expires_at")

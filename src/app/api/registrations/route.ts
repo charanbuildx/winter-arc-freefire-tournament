@@ -123,23 +123,13 @@ async function resolveDirectPlayerUser(
 }
 
 /**
- * Frees expired pending_payment reservations and releases UID locks for cancelled/rejected
- * registrations so genuine players and UIDs are never falsely blocked.
+ * Releases UID locks ONLY for registrations explicitly marked cancelled or rejected.
+ * Never silently cancels unpaid pending_payment registrations.
  */
 async function cleanupInactiveReservations(
   adminDb: NonNullable<ReturnType<typeof createAdminSupabaseClient>>,
   tournamentId: string
 ) {
-  const nowIso = new Date().toISOString();
-
-  await adminDb
-    .from("registrations")
-    .update({ registration_status: "cancelled" })
-    .eq("tournament_id", tournamentId)
-    .eq("registration_status", "pending_payment")
-    .not("reservation_expires_at", "is", null)
-    .lte("reservation_expires_at", nowIso);
-
   const { data: inactiveRegs } = await adminDb
     .from("registrations")
     .select("id")

@@ -221,11 +221,11 @@ describe("Supabase Env & Publishable Key Support", () => {
 });
 
 describe("Independent Limited Slot Availability", () => {
-  it("tracks 12 solo and 12 squad slots independently, excludes rejected/cancelled/expired", () => {
+  it("tracks 12 solo and 12 squad slots independently, counts unpaid/pending registrations regardless of expiry, and excludes only rejected/cancelled", () => {
     const now = 1_700_000_000_000;
     const rows = [
-      // 12 active solo slots (10 approved + 1 under_verification + 1 unexpired pending)
-      ...Array.from({ length: 10 }, () => ({
+      // 12 active solo slots (9 approved + 1 under_verification + 1 pending + 1 older pending_payment past old 45m window)
+      ...Array.from({ length: 9 }, () => ({
         registration_type: "individual" as const,
         registration_status: "approved" as const,
       })),
@@ -238,18 +238,18 @@ describe("Independent Limited Slot Availability", () => {
         registration_status: "pending_payment" as const,
         reservation_expires_at: new Date(now + 15 * 60_000).toISOString(),
       },
-      // Expired solo reservation -> released, should NOT occupy a slot
+      // Older unpaid pending_payment must STILL occupy its slot until explicitly cancelled/rejected
       {
         registration_type: "individual" as const,
         registration_status: "pending_payment" as const,
         reservation_expires_at: new Date(now - 5 * 60_000).toISOString(),
       },
-      // Rejected solo -> should NOT occupy a slot
+      // Rejected solo -> released, should NOT occupy a slot
       {
         registration_type: "individual" as const,
         registration_status: "rejected" as const,
       },
-      // 2 active squads + 1 cancelled squad
+      // 3 active squads (1 pending_payment, 1 under_verification, 1 approved) + 1 cancelled squad
       {
         registration_type: "squad" as const,
         registration_status: "approved" as const,
@@ -257,6 +257,10 @@ describe("Independent Limited Slot Availability", () => {
       {
         registration_type: "squad" as const,
         registration_status: "under_verification" as const,
+      },
+      {
+        registration_type: "squad" as const,
+        registration_status: "pending_payment" as const,
       },
       {
         registration_type: "squad" as const,
@@ -271,35 +275,42 @@ describe("Independent Limited Slot Availability", () => {
     assert.equal(summary.solo.soldOut, true);
     assert.equal(summary.solo.percentUsed, 100);
 
-    // Squad must remain independent (10 available, not combined with Solo)
+    // Squad must remain independent (9 available, 3 occupied; not combined with Solo)
     assert.equal(summary.squad.limit, 12);
-    assert.equal(summary.squad.occupied, 2);
-    assert.equal(summary.squad.available, 10);
+    assert.equal(summary.squad.occupied, 3);
+    assert.equal(summary.squad.available, 9);
     assert.equal(summary.squad.soldOut, false);
 
-    assert.equal(summary.approvedCount, 11);
-    assert.equal(summary.pendingCount, 3);
+    assert.equal(summary.approvedCount, 10);
+    assert.equal(summary.pendingCount, 5);
     assert.equal(summary.rejectedCount, 1);
-    assert.equal(summary.expiredOrCancelledCount, 2);
+    assert.equal(summary.expiredOrCancelledCount, 1);
   });
 
-  it("decrements 12 -> 11 -> 10 -> 9 per registration and clamps available to 0 on over-limit", () => {
+  it("decrements 12 -> 11 -> 10 immediately on registration (even while unpaid) and clamps available to 0 on over-limit", () => {
     const step0 = computeSlotAvailability([], { soloLimit: 12, squadLimit: 12 });
     assert.equal(step0.solo.available, 12);
     const step1 = computeSlotAvailability(
-      [{ registration_type: "individual", registration_status: "approved" }],
+      [{ registration_type: "individual", registration_status: "pending_payment" }],
       { soloLimit: 12, squadLimit: 12 }
     );
     assert.equal(step1.solo.available, 11);
     assert.equal(step1.squad.available, 12);
     const step2 = computeSlotAvailability(
       [
-        { registration_type: "individual", registration_status: "approved" },
+        { registration_type: "individual", registration_status: "pending_payment" },
         { registration_type: "individual", registration_status: "under_verification" },
       ],
       { soloLimit: 12, squadLimit: 12 }
     );
     assert.equal(step2.solo.available, 10);
+    const squadStep1 = computeSlotAvailability(
+      [{ registration_type: "squad", registration_status: "pending_payment" }],
+      { soloLimit: 12, squadLimit: 12 }
+    );
+    assert.equal(squadStep1.squad.occupied, 1);
+    assert.equal(squadStep1.squad.available, 11);
+    assert.equal(squadStep1.solo.available, 12);
     const clamped = computeSlotAvailability(
       Array.from({ length: 14 }, () => ({
         registration_type: "squad" as const,

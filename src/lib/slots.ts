@@ -25,17 +25,17 @@ export interface TournamentSlotBreakdown {
 
 export function isActiveSlotReservation(
   row: SlotRegistrationRow,
-  nowMs = Date.now()
+  _nowMs?: number
 ): boolean {
-  if (row.registration_status === "approved" || row.registration_status === "under_verification") {
-    return true;
-  }
-  if (row.registration_status === "pending_payment") {
-    if (!row.reservation_expires_at) return true;
-    const exp = Date.parse(row.reservation_expires_at);
-    return Number.isNaN(exp) || exp > nowMs;
-  }
-  return false;
+  void _nowMs;
+  // Once a registration is saved in Supabase, its slot remains occupied regardless of
+  // payment_status, screenshot/UTR submission, or organizer approval until explicitly
+  // cancelled or rejected by an organizer.
+  return (
+    row.registration_status === "approved" ||
+    row.registration_status === "under_verification" ||
+    row.registration_status === "pending_payment"
+  );
 }
 
 export function computeSlotAvailability(
@@ -61,8 +61,6 @@ export function computeSlotAvailability(
     } else if (row.registration_status === "rejected") {
       rejectedCount += 1;
     } else if (row.registration_status === "cancelled") {
-      expiredOrCancelledCount += 1;
-    } else if (row.registration_status === "pending_payment" && !active) {
       expiredOrCancelledCount += 1;
     } else if (
       row.registration_status === "pending_payment" ||
