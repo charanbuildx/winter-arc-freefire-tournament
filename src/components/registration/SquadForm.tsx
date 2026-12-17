@@ -218,8 +218,8 @@ export function SquadForm({
               SQUAD REGISTRATION SOLD OUT
             </h2>
             <p className="mt-1.5 text-sm text-slate-300">
-              All {slots.limit} Squad slots are currently occupied or reserved. If an unpaid
-              reservation expires or is cancelled, a slot will automatically reopen.
+              All {slots.limit} Squad slots are currently occupied. A slot will only reopen if an
+              organizer explicitly cancels or releases an existing registration.
             </p>
           </div>
         ) : (

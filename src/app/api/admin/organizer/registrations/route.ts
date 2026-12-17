@@ -33,13 +33,63 @@ export async function PATCH(request: Request) {
     const { registration_id, ...updates } = parsed.data;
     const adminDb = createAdminSupabaseClient()!;
 
+    // When organizer explicitly restores an active status, clear any legacy expiry timestamp
+    const patchPayload =
+      updates.registration_status === "pending_payment" ||
+      updates.registration_status === "under_verification" ||
+      updates.registration_status === "approved"
+        ? { ...updates, reservation_expires_at: null }
+        : updates;
+
     const { error } = await adminDb
       .from("registrations")
-      .update(updates)
+      .update(patchPayload)
       .eq("id", registration_id);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+
+    if (updates.registration_status === "cancelled" || updates.registration_status === "rejected") {
+      await adminDb
+        .from("tournament_player_uids")
+        .delete()
+        .eq("registration_id", registration_id);
+    } else if (
+      updates.registration_status === "pending_payment" ||
+      updates.registration_status === "under_verification" ||
+      updates.registration_status === "approved"
+    ) {
+      const { data: regRow } = await adminDb
+        .from("registrations")
+        .select("id, tournament_id, registration_type, player_uid, squads(squad_members(free_fire_uid))")
+        .eq("id", registration_id)
+        .maybeSingle();
+
+      if (regRow) {
+        const squadObj = Array.isArray(regRow.squads) ? regRow.squads[0] : regRow.squads;
+        const memberUids = (squadObj?.squad_members ?? []).map((m: { free_fire_uid: string }) =>
+          String(m.free_fire_uid).trim()
+        );
+        const uids = Array.from(
+          new Set(
+            (regRow.registration_type === "squad" && memberUids.length > 0
+              ? memberUids
+              : [String(regRow.player_uid).trim()]
+            ).filter(Boolean)
+          )
+        );
+        if (uids.length > 0) {
+          await adminDb.from("tournament_player_uids").upsert(
+            uids.map((uid) => ({
+              tournament_id: regRow.tournament_id,
+              registration_id: regRow.id,
+              free_fire_uid: uid,
+            })),
+            { onConflict: "tournament_id,free_fire_uid", ignoreDuplicates: true }
+          );
+        }
+      }
     }
 
     await logActivity({
