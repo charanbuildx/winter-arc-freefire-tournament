@@ -244,7 +244,7 @@ export function SquadForm({
                     required
                     value={squadName}
                     onChange={(e) => setSquadName(e.target.value)}
-                    placeholder="e.g. Frost Phantoms"
+                    placeholder="Enter squad name"
                     className="input-esports"
                   />
                 </div>
@@ -257,7 +257,7 @@ export function SquadForm({
                     required
                     value={captainName}
                     onChange={(e) => setCaptainName(e.target.value)}
-                    placeholder="Captain full name"
+                    placeholder="Enter captain full name"
                     className="input-esports"
                   />
                 </div>
@@ -270,7 +270,7 @@ export function SquadForm({
                     required
                     value={captainEmail}
                     onChange={(e) => setCaptainEmail(e.target.value)}
-                    placeholder="captain@example.com"
+                    placeholder="Enter captain email address"
                     className="input-esports"
                   />
                 </div>

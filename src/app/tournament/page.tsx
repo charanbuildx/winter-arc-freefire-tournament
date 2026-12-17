@@ -1,6 +1,7 @@
 import { Calendar, Clock, Gamepad2, Megaphone, Shield, Trophy, Users } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
 import { TournamentLiveSlots } from "@/components/tournament/TournamentLiveSlots";
+import { MatchScheduleSection } from "@/components/tournament/MatchScheduleSection";
 import { getPageContext } from "@/lib/data/page-context";
 import { formatINR, formatISTDate, formatISTDateTime } from "@/lib/utils";
 
@@ -149,39 +150,9 @@ export default async function TournamentPage() {
           </div>
         </div>
 
-        {/* Scheduled Matches (without room credentials) & Announcements */}
-        <div className="mt-8 grid gap-6 lg:grid-cols-2">
-          <div className="glass-panel rounded-2xl p-6">
-            <h2 className="font-display text-2xl font-bold uppercase text-metallic">
-              Match Schedule
-            </h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Room ID and password are visible only inside the Player Dashboard for approved
-              registrations.
-            </p>
-            {matches.length === 0 ? (
-              <p className="mt-5 text-sm text-slate-400">
-                Match schedule has not yet been published by the organizer.
-              </p>
-            ) : (
-              <ul className="mt-4 space-y-3">
-                {matches.map((m) => (
-                  <li
-                    key={m.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-200/10 bg-white/[0.02] p-3.5 text-sm"
-                  >
-                    <div>
-                      <p className="font-semibold text-white">{m.match_name}</p>
-                      <p className="text-xs text-slate-400">{formatISTDateTime(m.match_date)}</p>
-                    </div>
-                    <span className="rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-0.5 text-xs uppercase text-sky-300">
-                      {m.status}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+        {/* Official Published Match Schedule (Room ID & Passwords remain hidden) & Announcements */}
+        <div className="mt-8 space-y-6">
+          <MatchScheduleSection matches={matches} />
 
           <div className="glass-panel rounded-2xl p-6">
             <div className="flex items-center gap-2 text-sky-400">

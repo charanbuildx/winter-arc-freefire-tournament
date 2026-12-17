@@ -20,6 +20,7 @@ import type {
   MaintenanceConfig,
   MediaGalleryConfig,
   PublicMatch,
+  PublicMatchParticipant,
   RegistrationFormConfig,
   SiteContentConfig,
   ThemeConfig,
@@ -378,7 +379,62 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
       slots: slotSnap.slots,
     };
     announcements = (annRes.data as Announcement[]) ?? [];
-    matches = (matchRes.data as PublicMatch[]) ?? [];
+    const rawMatches = (matchRes.data as PublicMatch[]) ?? [];
+    const publishedSchedule = rawMatches
+      .filter((m) => (m.is_published === undefined ? true : Boolean(m.is_published || m.results_published)))
+      .sort((a, b) => {
+        const rDiff = (a.round_number ?? 1) - (b.round_number ?? 1);
+        if (rDiff !== 0) return rDiff;
+        return (a.match_number ?? 1) - (b.match_number ?? 1);
+      });
+
+    if (publishedSchedule.length > 0) {
+      const matchIds = publishedSchedule.map((m) => m.id);
+      const { data: partRows, error: partErr } = await db
+        .from("match_participants")
+        .select(
+          "match_id, registration_id, slot_index, registrations(registration_code, registration_type, free_fire_name, squads(squad_name, captain_name))"
+        )
+        .in("match_id", matchIds)
+        .order("slot_index", { ascending: true });
+
+      const byMatch = new Map<string, PublicMatchParticipant[]>();
+      if (!partErr && partRows) {
+        for (const row of partRows) {
+          const reg = row.registrations as unknown as {
+            registration_code: string;
+            registration_type: "individual" | "squad";
+            free_fire_name: string;
+            squads:
+              | { squad_name: string; captain_name?: string | null }
+              | { squad_name: string; captain_name?: string | null }[]
+              | null;
+          } | null;
+          if (!reg) continue;
+          const sq = Array.isArray(reg.squads) ? reg.squads[0] : reg.squads;
+          const list = byMatch.get(row.match_id as string) ?? [];
+          list.push({
+            registration_id: row.registration_id as string,
+            registration_code: reg.registration_code,
+            registration_type: reg.registration_type,
+            display_name:
+              reg.registration_type === "squad" && sq?.squad_name
+                ? sq.squad_name
+                : reg.free_fire_name,
+            captain_name: reg.registration_type === "squad" ? sq?.captain_name ?? null : null,
+            slot_index: Number(row.slot_index) || 1,
+          });
+          byMatch.set(row.match_id as string, list);
+        }
+      }
+
+      matches = publishedSchedule.map((m) => ({
+        ...m,
+        participants: byMatch.get(m.id) ?? [],
+      }));
+    } else {
+      matches = [];
+    }
     leaderboardPreview = lbRes.entries.slice(0, 5);
   }
 
@@ -474,7 +530,7 @@ export async function getPublicLeaderboard(tournamentId: string): Promise<{
   const { data: results } = await db
     .from("match_results")
     .select(
-      "match_id, registration_id, placement, kills, points, is_approved, registrations(registration_code, registration_type, free_fire_name, squads(squad_name))"
+      "match_id, registration_id, placement, kills, points, is_approved, registrations(registration_code, registration_type, player_name, free_fire_name, squads(squad_name, captain_name))"
     )
     .in("match_id", matchIds)
     .eq("is_approved", true);
@@ -485,8 +541,12 @@ export async function getPublicLeaderboard(tournamentId: string): Promise<{
     const reg = row.registrations as unknown as {
       registration_code: string;
       registration_type: "individual" | "squad";
+      player_name: string;
       free_fire_name: string;
-      squads: { squad_name: string } | { squad_name: string }[] | null;
+      squads:
+        | { squad_name: string; captain_name?: string | null }
+        | { squad_name: string; captain_name?: string | null }[]
+        | null;
     } | null;
 
     if (!reg) continue;
@@ -496,6 +556,8 @@ export async function getPublicLeaderboard(tournamentId: string): Promise<{
       reg.registration_type === "squad" && squadObj?.squad_name
         ? squadObj.squad_name
         : reg.free_fire_name;
+    const captainName =
+      reg.registration_type === "squad" ? squadObj?.captain_name ?? reg.player_name : null;
 
     const existing = grouped.get(row.registration_id);
     if (!existing) {
@@ -504,6 +566,7 @@ export async function getPublicLeaderboard(tournamentId: string): Promise<{
         registration_code: reg.registration_code,
         registration_type: reg.registration_type,
         display_name: displayName,
+        captain_name: captainName,
         total_kills: row.kills,
         match_points: row.points,
         total_points: row.points,

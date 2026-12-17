@@ -1,11 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PaymentMethod, PaymentStatus } from "@/types/database";
 
+export type ManualPaymentMethod = "cash" | "manual_upi" | "manual_transfer";
+
 export interface PaymentVerificationInput {
   paymentId: string;
-  action: "approve" | "reject" | "mark_under_verification" | "request_refund" | "mark_refunded";
+  action:
+    | "approve"
+    | "reject"
+    | "manual_paid"
+    | "mark_under_verification"
+    | "request_refund"
+    | "mark_refunded";
   adminUserId: string;
   notes?: string;
+  confirmedReceived?: boolean;
+  manualMethod?: ManualPaymentMethod;
 }
 
 export interface PaymentSubmitProofInput {
@@ -21,11 +31,6 @@ export interface PaymentActionResult {
   message: string;
 }
 
-/**
- * Modular Payment Provider abstraction.
- * Version 1 implements UpiQrManualProvider.
- * Version 2 can plug in RazorpayProvider without altering registration tables or flows.
- */
 export interface PaymentProvider {
   readonly method: PaymentMethod;
   submitProof(
@@ -41,6 +46,7 @@ export interface PaymentProvider {
 const STATUS_MAP: Record<PaymentVerificationInput["action"], PaymentStatus> = {
   approve: "approved",
   reject: "rejected",
+  manual_paid: "approved",
   mark_under_verification: "under_verification",
   request_refund: "refund_requested",
   mark_refunded: "refunded",
@@ -87,7 +93,6 @@ export class UpiQrManualProvider implements PaymentProvider {
 
     const normalizedUtr = input.utrNumber.trim().toUpperCase();
 
-    // Check duplicate active UTR across other payments
     const { data: dupUtr } = await adminDb
       .from("payments")
       .select("id")
@@ -102,6 +107,7 @@ export class UpiQrManualProvider implements PaymentProvider {
 
     const previousStatus = payment.payment_status as PaymentStatus;
     const newStatus: PaymentStatus = "under_verification";
+    const nowIso = new Date().toISOString();
 
     const { error: updatePayErr } = await adminDb
       .from("payments")
@@ -109,11 +115,26 @@ export class UpiQrManualProvider implements PaymentProvider {
         utr_number: normalizedUtr,
         screenshot_path: input.screenshotPath,
         payment_status: newStatus,
+        submitted_at: nowIso,
       })
       .eq("id", payment.id);
 
     if (updatePayErr) {
-      throw new Error(updatePayErr.message);
+      const isMissingCol =
+        updatePayErr.code === "42703" ||
+        updatePayErr.code === "PGRST204" ||
+        updatePayErr.message.includes("schema cache");
+      if (!isMissingCol) throw new Error(updatePayErr.message);
+
+      const { error: fallbackPayErr } = await adminDb
+        .from("payments")
+        .update({
+          utr_number: normalizedUtr,
+          screenshot_path: input.screenshotPath,
+          payment_status: newStatus,
+        })
+        .eq("id", payment.id);
+      if (fallbackPayErr) throw new Error(fallbackPayErr.message);
     }
 
     await adminDb
@@ -155,12 +176,27 @@ export class UpiQrManualProvider implements PaymentProvider {
   ): Promise<PaymentActionResult> {
     const { data: payment, error: payError } = await adminDb
       .from("payments")
-      .select("id, registration_id, payment_status, utr_number")
+      .select("id, registration_id, amount, payment_method, payment_status, utr_number, screenshot_path")
       .eq("id", input.paymentId)
       .single();
 
     if (payError || !payment) {
       throw new Error("Payment record not found");
+    }
+
+    const cleanNote = (input.notes || "").trim();
+
+    if (input.action === "reject" && cleanNote.length < 3) {
+      throw new Error("Please enter a clear rejection reason before rejecting payment.");
+    }
+
+    if (input.action === "manual_paid") {
+      if (!input.confirmedReceived) {
+        throw new Error('Explicit confirmation required: check "Confirm payment received" first.');
+      }
+      if (cleanNote.length < 4) {
+        throw new Error("Enter a short note or reference explaining this manual confirmation.");
+      }
     }
 
     const { data: reg } = await adminDb
@@ -171,19 +207,62 @@ export class UpiQrManualProvider implements PaymentProvider {
 
     const previousStatus = payment.payment_status as PaymentStatus;
     const newStatus = STATUS_MAP[input.action];
+    const nowIso = new Date().toISOString();
+
+    const manualMethod: ManualPaymentMethod = input.manualMethod ?? "manual_upi";
+    const isManual = input.action === "manual_paid";
+    const formattedNote = isManual
+      ? `[MANUAL CONFIRMATION • ${manualMethod.toUpperCase()}] ${cleanNote}`
+      : cleanNote || null;
+
+    const fullPayload = isManual
+      ? {
+          payment_status: newStatus,
+          payment_method: manualMethod,
+          verification_mode: "manual_confirmation",
+          manual_confirmation_reason: cleanNote,
+          manual_confirmed_by: input.adminUserId,
+          manual_confirmed_at: nowIso,
+          verification_notes: formattedNote,
+          verified_by: input.adminUserId,
+          verified_at: nowIso,
+        }
+      : {
+          payment_status: newStatus,
+          verification_mode: "screenshot_upi",
+          verification_notes: formattedNote,
+          verified_by: input.adminUserId,
+          verified_at: nowIso,
+        };
 
     const { error: updateErr } = await adminDb
       .from("payments")
-      .update({
-        payment_status: newStatus,
-        verification_notes: input.notes ?? null,
-        verified_by: input.adminUserId,
-        verified_at: new Date().toISOString(),
-      })
+      .update(fullPayload)
       .eq("id", payment.id);
 
     if (updateErr) {
-      throw new Error(updateErr.message);
+      const isSchemaPre013 =
+        updateErr.code === "42703" ||
+        updateErr.code === "PGRST204" ||
+        updateErr.code === "23514" ||
+        updateErr.message.includes("schema cache") ||
+        updateErr.message.includes("payment_method");
+
+      if (!isSchemaPre013) {
+        throw new Error(updateErr.message);
+      }
+
+      // Safe fallback when migration 013 columns/check haven't been executed yet
+      const { error: fallbackErr } = await adminDb
+        .from("payments")
+        .update({
+          payment_status: newStatus,
+          verification_notes: formattedNote,
+          verified_by: input.adminUserId,
+          verified_at: nowIso,
+        })
+        .eq("id", payment.id);
+      if (fallbackErr) throw new Error(fallbackErr.message);
     }
 
     if (reg) {
@@ -201,24 +280,26 @@ export class UpiQrManualProvider implements PaymentProvider {
         .update({ registration_status: nextRegStatus })
         .eq("id", reg.id);
 
-      const notifTitle =
-        newStatus === "approved"
+      const notifTitle = isManual
+        ? `Manual Payment Confirmed (${reg.registration_code})`
+        : newStatus === "approved"
           ? `Payment Approved (${reg.registration_code})`
           : newStatus === "rejected"
             ? `Payment Rejected (${reg.registration_code})`
             : `Payment Status Updated (${reg.registration_code})`;
 
-      const notifMsg =
-        newStatus === "approved"
+      const notifMsg = isManual
+        ? `Organizer confirmed receipt of ₹${payment.amount} (${manualMethod.replace("_", " ")}). Your slot is approved.`
+        : newStatus === "approved"
           ? "Your entry fee is verified! Your slot is confirmed and Room ID/Password will appear here once published."
           : newStatus === "rejected"
-            ? `Your payment verification was rejected${input.notes ? `: ${input.notes}` : ". Please review and resubmit valid proof."}`
+            ? `Your payment verification was rejected: ${cleanNote}. Please review and resubmit valid proof.`
             : `Payment status changed to ${newStatus.replace("_", " ")}.`;
 
       await adminDb.from("notifications").insert({
         user_id: reg.user_id,
         tournament_id: reg.tournament_id,
-        type: `payment_${newStatus}`,
+        type: isManual ? "payment_manual_confirmed" : `payment_${newStatus}`,
         title: notifTitle,
         message: notifMsg,
         link: newStatus === "rejected" ? `/payment/${reg.registration_code}` : "/dashboard",
@@ -227,23 +308,27 @@ export class UpiQrManualProvider implements PaymentProvider {
 
     await adminDb.from("payment_events").insert({
       payment_id: payment.id,
-      action: input.action,
+      action: isManual ? "manual_payment_confirmed" : input.action,
       previous_status: previousStatus,
       new_status: newStatus,
       performed_by: input.adminUserId,
-      notes: input.notes ?? null,
+      notes: isManual
+        ? `Method: ${manualMethod} | Amount: ₹${payment.amount} | Reason: ${cleanNote}`
+        : cleanNote || null,
     });
 
     return {
       success: true,
       newStatus,
-      message: `Payment updated to ${newStatus}`,
+      message: isManual
+        ? `Manual payment (${manualMethod.replace("_", " ")}) confirmed & approved.`
+        : `Payment updated to ${newStatus.replace("_", " ")}`,
     };
   }
 }
 
 export function getPaymentProvider(method: PaymentMethod = "upi_qr"): PaymentProvider {
-  if (method === "upi_qr") {
+  if (method === "upi_qr" || method === "manual_upi" || method === "cash" || method === "manual_transfer") {
     return new UpiQrManualProvider();
   }
   throw new Error("Online payment gateways (Razorpay) are disabled in Version 1. Use UPI QR.");

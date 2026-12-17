@@ -13,13 +13,14 @@ function LoginFormInner() {
   const searchParams = useSearchParams();
   const redirectTarget = searchParams.get("redirect");
 
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [email, setEmail] = useState("");
+  const [mode, setMode] = useState<"signin" | "signup" | "reset">("signin");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -37,17 +38,34 @@ function LoginFormInner() {
     }
 
     setLoading(true);
+    setResetNotice(null);
     try {
-      const normalizedEmail = email.trim().toLowerCase();
+      const normalizedIdentifier = identifier.trim().toLowerCase();
 
-      if (mode === "signup") {
+      if (mode === "reset") {
+        if (!normalizedIdentifier.includes("@")) {
+          throw new Error("Enter the email address associated with your account to send a password reset link.");
+        }
+        const redirectTo =
+          typeof window !== "undefined"
+            ? `${window.location.origin}/auth/callback?next=/auth/reset-password`
+            : undefined;
+        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(
+          normalizedIdentifier,
+          redirectTo ? { redirectTo } : undefined
+        );
+        if (resetErr) throw resetErr;
+        setResetNotice(
+          "Password reset instructions were sent if that email exists. Check your inbox and open the reset link."
+        );
+      } else if (mode === "signup") {
         const res = await fetch("/api/auth/signup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             full_name: fullName.trim(),
             phone: phone.trim(),
-            email: normalizedEmail,
+            email: normalizedIdentifier,
             password,
           }),
         });
@@ -65,7 +83,7 @@ function LoginFormInner() {
         }
 
         const { error: signInAfterSignupErr } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
+          email: normalizedIdentifier,
           password,
         });
         if (signInAfterSignupErr) throw signInAfterSignupErr;
@@ -75,29 +93,33 @@ function LoginFormInner() {
         );
         router.refresh();
       } else {
-        const { data, error: signInErr } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password,
+        const res = await fetch("/api/auth/signin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            identifier: normalizedIdentifier,
+            password,
+          }),
         });
 
-        if (signInErr) throw signInErr;
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          role?: string;
+          mustChangePassword?: boolean;
+          error?: string;
+        };
 
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("role, is_active")
-          .eq("id", data.user.id)
-          .maybeSingle();
-
-        if (profile && !profile.is_active) {
-          await supabase.auth.signOut();
-          throw new Error("This account has been deactivated by an administrator.");
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Authentication failed");
         }
 
-        if (redirectTarget && redirectTarget.startsWith("/")) {
+        if (data.mustChangePassword) {
+          router.push("/auth/reset-password?required=1");
+        } else if (redirectTarget && redirectTarget.startsWith("/")) {
           router.push(redirectTarget);
-        } else if (profile?.role === "super_admin") {
+        } else if (data.role === "super_admin") {
           router.push("/admin/super");
-        } else if (profile?.role === "organizer") {
+        } else if (data.role === "organizer") {
           router.push("/admin/organizer");
         } else {
           router.push("/register");
@@ -151,17 +173,28 @@ function LoginFormInner() {
         </div>
 
         <h1 className="font-display text-2xl font-bold uppercase text-white">
-          {mode === "signin" ? "Player & Admin Login" : "Create Player Account"}
+          {mode === "signin"
+            ? "Player & Admin Login"
+            : mode === "signup"
+              ? "Create Player Account"
+              : "Reset Account Password"}
         </h1>
         <p className="mt-1 text-xs text-slate-400">
           {mode === "signin"
-            ? "Sign in with your email and password to proceed to tournament registration or your dashboard."
-            : "Create an instant player account with email & password — no email verification wait."}
+            ? "Sign in with your email address or username and password."
+            : mode === "signup"
+              ? "Create an instant player account with email & password — no email verification wait."
+              : "Enter your account email to receive a secure password reset link."}
         </p>
 
         {error && (
           <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
             {error}
+          </div>
+        )}
+        {resetNotice && (
+          <div className="mt-4 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+            {resetNotice}
           </div>
         )}
 
@@ -205,36 +238,55 @@ function LoginFormInner() {
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-300">
-              Email Address
+              {mode === "signin" ? "Email Address or Username" : "Email Address"}
             </label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-500" />
               <input
-                type="email"
+                type={mode === "signin" ? "text" : "email"}
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder={mode === "signin" ? "Enter your email address or username" : "Enter your email address"}
+                autoComplete="username"
                 className="input-esports pl-10"
               />
             </div>
           </div>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">Password</label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-500" />
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 8 characters"
-                className="input-esports pl-10"
-              />
+          {mode !== "reset" && (
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="block text-xs font-medium text-slate-300">Password</label>
+                {mode === "signin" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("reset");
+                      setError(null);
+                      setResetNotice(null);
+                    }}
+                    className="text-[11px] font-medium text-sky-400 hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-500" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                  className="input-esports pl-10"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <button
             type="submit"
@@ -245,8 +297,24 @@ function LoginFormInner() {
               ? "Processing..."
               : mode === "signin"
                 ? "Sign In & Continue"
-                : "Create Account & Register"}
+                : mode === "signup"
+                  ? "Create Account & Register"
+                  : "Send Password Reset Link"}
           </button>
+
+          {mode === "reset" && (
+            <button
+              type="button"
+              onClick={() => {
+                setMode("signin");
+                setError(null);
+                setResetNotice(null);
+              }}
+              className="w-full text-center text-xs text-slate-400 hover:text-white"
+            >
+              Back to Sign In
+            </button>
+          )}
         </form>
 
         <div className="mt-6 flex items-center justify-between border-t border-slate-200/10 pt-4 text-xs text-slate-400">

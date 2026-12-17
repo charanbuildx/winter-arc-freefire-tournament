@@ -22,6 +22,8 @@ import {
   isPermissionDeniedError,
   pickActiveTournamentRow,
 } from "@/lib/data/tournaments";
+import { parseSafePhotoRef } from "@/lib/storage/photos";
+import { generateRoundBasedFixtures } from "@/lib/fixtures/generator";
 import type { Tournament } from "@/types/database";
 
 describe("Revenue Calculation", () => {
@@ -76,10 +78,10 @@ describe("Revenue Calculation", () => {
 describe("Registration Validators", () => {
   it("validates individual registration with optional state/city and normalizes Indian phone numbers", () => {
     const res = individualRegistrationSchema.safeParse({
-      full_name: "Aarav Sharma",
-      free_fire_name: "FROST_AARAV",
+      full_name: "Test Solo Player",
+      free_fire_name: "SOLO_TEST_IGN",
       free_fire_uid: "1234567890",
-      email: "aarav@example.com",
+      email: "solo.player@test.invalid",
       phone: "9876543210",
       age_confirmed: true,
     });
@@ -89,25 +91,25 @@ describe("Registration Validators", () => {
 
   it("validates 4-player squad with IGN and UIDs without requiring separate full names", () => {
     const res = squadRegistrationSchema.safeParse({
-      squad_name: "Frost Phantoms",
-      captain_name: "Rohan Verma",
-      captain_email: "rohan@example.com",
+      squad_name: "Squad Alpha",
+      captain_name: "Test Captain",
+      captain_email: "captain@test.invalid",
       captain_phone: "9876543210",
       age_confirmed: true,
       player1: {
-        free_fire_name: "FP_Rohan",
+        free_fire_name: "CAPTAIN_IGN",
         free_fire_uid: "111222333",
       },
       player2: {
-        free_fire_name: "FP_Karan",
+        free_fire_name: "PLAYER2_IGN",
         free_fire_uid: "222333444",
       },
       player3: {
-        free_fire_name: "FP_Vikram",
+        free_fire_name: "PLAYER3_IGN",
         free_fire_uid: "444555666",
       },
       player4: {
-        free_fire_name: "FP_Sid",
+        free_fire_name: "PLAYER4_IGN",
         free_fire_uid: "777888999",
       },
     });
@@ -116,30 +118,30 @@ describe("Registration Validators", () => {
 
   it("rejects intra-squad duplicate Free Fire UIDs", () => {
     const res = squadRegistrationSchema.safeParse({
-      squad_name: "Frost Phantoms",
-      captain_name: "Rohan Verma",
-      captain_email: "rohan@example.com",
+      squad_name: "Squad Alpha",
+      captain_name: "Test Captain",
+      captain_email: "captain@test.invalid",
       captain_phone: "9876543210",
       age_confirmed: true,
       player1: {
-        full_name: "Rohan Verma",
-        free_fire_name: "FP_Rohan",
+        full_name: "Test Captain",
+        free_fire_name: "CAPTAIN_IGN",
         free_fire_uid: "111222333",
         phone: "9876543210",
       },
       player2: {
-        full_name: "Karan",
-        free_fire_name: "FP_Karan",
+        full_name: "Test Player 2",
+        free_fire_name: "PLAYER2_IGN",
         free_fire_uid: "111222333",
       },
       player3: {
-        full_name: "Vikram",
-        free_fire_name: "FP_Vikram",
+        full_name: "Test Player 3",
+        free_fire_name: "PLAYER3_IGN",
         free_fire_uid: "444555666",
       },
       player4: {
-        full_name: "Siddharth",
-        free_fire_name: "FP_Sid",
+        full_name: "Test Player 4",
+        free_fire_name: "PLAYER4_IGN",
         free_fire_uid: "777888999",
       },
     });
@@ -400,5 +402,79 @@ describe("Active Tournament Selection", () => {
     assert.equal(isMissingTableError({ code: "23505", message: "duplicate key" }), false);
     assert.equal(isPermissionDeniedError({ code: "42501", message: "permission denied for table tournaments" }), true);
     assert.equal(isPermissionDeniedError({ code: "23505", message: "duplicate key" }), false);
+  });
+});
+
+describe("Player Photo Storage Guard", () => {
+  it("allows player-photos/ and site-assets/ refs while strictly blocking payment-screenshots and traversal", () => {
+    assert.deepEqual(parseSafePhotoRef("player-photos/user-1/avatar.png"), {
+      kind: "player_photos",
+      objectPath: "user-1/avatar.png",
+    });
+    assert.deepEqual(parseSafePhotoRef("site-assets/organizer-avatars/k.jpg"), {
+      kind: "site_assets_path",
+      objectPath: "organizer-avatars/k.jpg",
+    });
+    assert.equal(parseSafePhotoRef("payment-screenshots/user-1/proof.png").kind, "invalid");
+    assert.equal(parseSafePhotoRef("player-photos/../payment-screenshots/a.png").kind, "invalid");
+    assert.equal(parseSafePhotoRef("https://evil.example.com/img.png").kind, "invalid");
+  });
+});
+
+describe("Round-Based Fixture Generator", () => {
+  it("distributes participants evenly across lobbies without same-round duplicates and computes IST timestamps", () => {
+    const participants = Array.from({ length: 10 }, (_, idx) => ({
+      registration_id: `reg-${idx + 1}`,
+      registration_code: `WA-2026-00${String(idx + 1).padStart(2, "0")}`,
+      registration_type: "squad" as const,
+      display_name: `Team ${idx + 1}`,
+      captain_name: `Leader ${idx + 1}`,
+    }));
+
+    const fixtures = generateRoundBasedFixtures(participants, {
+      category: "squad",
+      rounds: 2,
+      maxPerLobby: 4,
+      matchDate: "2026-12-20",
+      startTime: "18:00",
+      breakMinutes: 20,
+      lobbyPrefix: "Lobby",
+      matchNotes: "Bermuda Classic",
+      shuffleSeed: 7,
+    });
+
+    // 10 participants / max 4 per lobby = 3 lobbies per round -> 6 matches total
+    assert.equal(fixtures.length, 6);
+    const round1 = fixtures.filter((m) => m.round_number === 1);
+    const round2 = fixtures.filter((m) => m.round_number === 2);
+    assert.equal(round1.length, 3);
+    assert.equal(round2.length, 3);
+
+    // Balanced sizing across 3 lobbies: 4, 3, 3
+    assert.deepEqual(
+      round1.map((m) => m.participants.length),
+      [4, 3, 3]
+    );
+
+    // Zero duplicate participant IDs within the same round
+    const r1Ids = round1.flatMap((m) => m.participants.map((p) => p.registration_id));
+    assert.equal(new Set(r1Ids).size, 10);
+
+    const r2Ids = round2.flatMap((m) => m.participants.map((p) => p.registration_id));
+    assert.equal(new Set(r2Ids).size, 10);
+
+    // First match starts at 2026-12-20 18:00 IST (12:30 UTC)
+    assert.equal(round1[0].match_date_iso, "2026-12-20T12:30:00.000Z");
+    assert.equal(round1[0].match_notes, "Bermuda Classic");
+    assert.equal(generateRoundBasedFixtures([], {
+      category: "individual",
+      rounds: 1,
+      maxPerLobby: 12,
+      matchDate: "2026-12-20",
+      startTime: "18:00",
+      breakMinutes: 15,
+      lobbyPrefix: "Lobby",
+      matchNotes: "",
+    }).length, 0);
   });
 });

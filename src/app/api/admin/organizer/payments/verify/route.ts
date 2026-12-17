@@ -10,11 +10,14 @@ const verifySchema = z.object({
   action: z.enum([
     "approve",
     "reject",
+    "manual_paid",
     "mark_under_verification",
     "request_refund",
     "mark_refunded",
   ]),
   notes: z.string().max(500).optional(),
+  confirmed_received: z.boolean().optional(),
+  manual_method: z.enum(["cash", "manual_upi", "manual_transfer"]).optional(),
 });
 
 export async function POST(request: Request) {
@@ -37,14 +40,23 @@ export async function POST(request: Request) {
       action: parsed.data.action,
       adminUserId: auth.userId,
       notes: parsed.data.notes,
+      confirmedReceived: parsed.data.confirmed_received,
+      manualMethod: parsed.data.manual_method,
     });
 
     await logActivity({
       userId: auth.userId,
-      action: `payment_${parsed.data.action}`,
+      action:
+        parsed.data.action === "manual_paid"
+          ? "payment_manual_paid"
+          : `payment_${parsed.data.action}`,
       entityType: "payment",
       entityId: parsed.data.payment_id,
-      metadata: { notes: parsed.data.notes ?? null, new_status: result.newStatus },
+      metadata: {
+        notes: parsed.data.notes ?? null,
+        manual_method: parsed.data.manual_method ?? null,
+        new_status: result.newStatus,
+      },
     });
 
     return NextResponse.json(result);

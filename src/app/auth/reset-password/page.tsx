@@ -1,13 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Lock, Shield, Sparkles } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
-export default function ResetPasswordPage() {
+function ResetPasswordInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isForcedRotation = searchParams.get("required") === "1";
+
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -38,11 +41,22 @@ export default function ResetPasswordPage() {
     try {
       const { error: upErr } = await supabase.auth.updateUser({ password });
       if (upErr) throw upErr;
-      setMessage("Password updated! Redirecting to login...");
+
+      const syncRes = await fetch("/api/auth/password-changed", { method: "POST" });
+      const syncData = (await syncRes.json().catch(() => ({}))) as { role?: string };
+
+      const target =
+        syncData.role === "super_admin"
+          ? "/admin/super"
+          : syncData.role === "organizer"
+            ? "/admin/organizer"
+            : "/login";
+
+      setMessage("Password updated securely! Redirecting...");
       setTimeout(() => {
-        router.push("/login");
+        router.push(target);
         router.refresh();
-      }, 1200);
+      }, 1000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update password");
     } finally {
@@ -63,12 +77,19 @@ export default function ResetPasswordPage() {
 
       <div className="glass-panel w-full max-w-md rounded-2xl p-6 sm:p-8">
         <h1 className="font-display text-2xl font-bold uppercase text-white">
-          Set New Password
+          {isForcedRotation ? "Change Initial Password" : "Set New Password"}
         </h1>
         <p className="mt-1 text-xs text-slate-400">
-          Enter a new password for your WINTER ARC account.
+          {isForcedRotation
+            ? "Security requirement: replace your temporary organizer password before entering the control center."
+            : "Enter a new password for your WINTER ARC account."}
         </p>
 
+        {isForcedRotation && (
+          <div className="mt-4 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs text-amber-200">
+            First-time sign-in detected. Choose a strong personal password (minimum 8 characters).
+          </div>
+        )}
         {error && (
           <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
             {error}
@@ -94,6 +115,7 @@ export default function ResetPasswordPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimum 8 characters"
+                autoComplete="new-password"
                 className="input-esports pl-10"
               />
             </div>
@@ -111,6 +133,7 @@ export default function ResetPasswordPage() {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter new password"
+                autoComplete="new-password"
                 className="input-esports pl-10"
               />
             </div>
@@ -119,21 +142,33 @@ export default function ResetPasswordPage() {
           <button
             type="submit"
             disabled={loading}
-            className="btn-frost w-full rounded-xl py-3 text-sm uppercase tracking-wider disabled:opacity-60"
+            className="btn-frost w-full rounded-xl py-3 text-sm uppercase tracking-wider"
           >
             {loading ? "Updating..." : "Update Password"}
           </button>
         </form>
 
-        <div className="mt-6 flex items-center justify-between border-t border-slate-200/10 pt-4 text-xs text-slate-400">
-          <span className="inline-flex items-center gap-1">
-            <Shield className="h-3.5 w-3.5 text-sky-400" /> Supabase Auth
-          </span>
-          <Link href="/login" className="text-sky-400 hover:underline">
-            Back to Login
+        <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+          <Shield className="h-3.5 w-3.5 text-sky-400" />
+          <Link href="/login" className="hover:text-white">
+            Back to Sign In
           </Link>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center text-sm text-slate-400">
+          Loading password security...
+        </div>
+      }
+    >
+      <ResetPasswordInner />
+    </Suspense>
   );
 }

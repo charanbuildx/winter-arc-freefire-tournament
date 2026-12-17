@@ -27,6 +27,7 @@ import type {
   NotificationItem,
   Payment,
   Profile,
+  PublicMatch,
   Registration,
   Squad,
   SquadMember,
@@ -41,6 +42,7 @@ interface PlayerDashboardClientProps {
   squad: (Squad & { squad_members: SquadMember[] }) | null;
   announcements: Announcement[];
   matches: Match[];
+  publishedMatches?: PublicMatch[];
   leaderboardPreview: LeaderboardEntry[];
   canViewRoomCredentials: boolean;
   initialNotifications: NotificationItem[];
@@ -54,6 +56,7 @@ export function PlayerDashboardClient({
   squad,
   announcements,
   matches,
+  publishedMatches = [],
   leaderboardPreview,
   canViewRoomCredentials,
   initialNotifications,
@@ -87,6 +90,8 @@ export function PlayerDashboardClient({
     })),
   });
 
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url ?? null);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -106,6 +111,32 @@ export function PlayerDashboardClient({
       body: JSON.stringify({}),
     });
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+  }
+
+  async function handlePhotoUpload(file: File) {
+    setPhotoUploading(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append("photo", file);
+      const res = await fetch("/api/player/photo", {
+        method: "POST",
+        body: fd,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        signedUrl?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to upload photo");
+      if (data.signedUrl) setAvatarUrl(data.signedUrl);
+      setMsg("Profile photo uploaded securely.");
+      router.refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Photo upload failed");
+    } finally {
+      setPhotoUploading(false);
+    }
   }
 
   async function saveProfile(e: React.FormEvent) {
@@ -170,10 +201,10 @@ export function PlayerDashboardClient({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          {profile.avatar_url ? (
+          {avatarUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={profile.avatar_url}
+              src={avatarUrl}
               alt={profile.full_name || "Player Avatar"}
               className="h-14 w-14 rounded-2xl border border-sky-400/40 object-cover"
             />
@@ -251,6 +282,21 @@ export function PlayerDashboardClient({
                 value={profileForm.phone}
                 onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
                 className="input-esports"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs text-slate-400">
+                Player Profile Photo (Private storage — visible only to you &amp; tournament organizer)
+              </label>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={photoUploading}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handlePhotoUpload(file);
+                }}
+                className="input-esports text-xs"
               />
             </div>
           </div>
@@ -506,12 +552,38 @@ export function PlayerDashboardClient({
               </div>
 
               {!canViewRoomCredentials ? (
-                <div className="mt-4 flex items-start gap-3 rounded-xl border border-slate-200/10 bg-white/[0.02] p-4 text-xs text-slate-300">
-                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                  <span>
-                    Room ID and Password remain locked until your UPI payment is manually approved
-                    by the organizer.
-                  </span>
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-start gap-3 rounded-xl border border-slate-200/10 bg-white/[0.02] p-4 text-xs text-slate-300">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <span>
+                      Room ID and Password remain locked until your entry payment is approved by
+                      the organizer.
+                    </span>
+                  </div>
+                  {publishedMatches.length > 0 && (
+                    <ul className="space-y-2">
+                      {publishedMatches
+                        .filter((pm) =>
+                          pm.participants?.some(
+                            (p) => p.registration_code === registration.registration_code
+                          )
+                        )
+                        .map((pm) => (
+                          <li
+                            key={pm.id}
+                            className="rounded-xl border border-sky-400/25 bg-sky-500/[0.05] p-3 text-xs"
+                          >
+                            <p className="font-semibold text-sky-300">
+                              Your Assigned Fixture: Round {pm.round_number ?? 1} •{" "}
+                              {pm.lobby_name || pm.match_name}
+                            </p>
+                            <p className="mt-0.5 text-slate-300">
+                              {formatISTDateTime(pm.match_date)}
+                            </p>
+                          </li>
+                        ))}
+                    </ul>
+                  )}
                 </div>
               ) : matches.length === 0 ? (
                 <p className="mt-4 text-sm text-slate-400">

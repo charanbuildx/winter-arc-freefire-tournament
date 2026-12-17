@@ -188,7 +188,7 @@ export function IndividualForm({
                   required
                   value={form.full_name}
                   onChange={(e) => setForm({ ...form, full_name: e.target.value })}
-                  placeholder="Player full legal name"
+                  placeholder="Enter your full name"
                   className="input-esports"
                 />
               </div>
@@ -202,7 +202,7 @@ export function IndividualForm({
                   required
                   value={form.free_fire_name}
                   onChange={(e) => setForm({ ...form, free_fire_name: e.target.value })}
-                  placeholder="In-game display name"
+                  placeholder="Enter your Free Fire player name"
                   className="input-esports"
                 />
               </div>
@@ -245,7 +245,7 @@ export function IndividualForm({
                   required
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="you@example.com"
+                  placeholder="Enter your email address"
                   className="input-esports"
                 />
               </div>
@@ -259,7 +259,7 @@ export function IndividualForm({
                   required={requireStateCity}
                   value={form.state}
                   onChange={(e) => setForm({ ...form, state: e.target.value })}
-                  placeholder="e.g. Maharashtra"
+                  placeholder="Enter your state"
                   className="input-esports"
                 />
               </div>
@@ -273,7 +273,7 @@ export function IndividualForm({
                   required={requireStateCity}
                   value={form.city}
                   onChange={(e) => setForm({ ...form, city: e.target.value })}
-                  placeholder="e.g. Pune"
+                  placeholder="Enter your city"
                   className="input-esports"
                 />
               </div>

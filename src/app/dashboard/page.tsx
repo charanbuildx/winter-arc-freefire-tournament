@@ -3,7 +3,16 @@ import { AppShell } from "@/components/ui/AppShell";
 import { PlayerDashboardClient } from "@/components/dashboard/PlayerDashboardClient";
 import { getPageContext } from "@/lib/data/page-context";
 import { createAdminSupabaseClient } from "@/lib/supabase/server";
-import type { Match, NotificationItem, Payment, Registration, Squad, SquadMember } from "@/types/database";
+import { resolvePhotoSignedUrl } from "@/lib/storage/photos";
+import type {
+  Match,
+  NotificationItem,
+  Payment,
+  PublicMatch,
+  Registration,
+  Squad,
+  SquadMember,
+} from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -21,8 +30,14 @@ export default async function PlayerDashboardPage() {
   let matches: Match[] = [];
   let notifications: NotificationItem[] = [];
   let canViewRoomCredentials = false;
+  let resolvedAvatarUrl: string | null = auth.profile.avatar_url ?? null;
 
   if (adminDb) {
+    if (auth.profile.avatar_url) {
+      resolvedAvatarUrl =
+        (await resolvePhotoSignedUrl(adminDb, auth.profile.avatar_url, 600)) ??
+        resolvedAvatarUrl;
+    }
     const { data: regData } = await adminDb
       .from("registrations")
       .select("*, payments(*), squads(*, squad_members(*))")
@@ -74,13 +89,14 @@ export default async function PlayerDashboardPage() {
   return (
     <AppShell bundle={bundle} userRole={userRole} userEmail={userEmail}>
       <PlayerDashboardClient
-        profile={auth.profile}
+        profile={{ ...auth.profile, avatar_url: resolvedAvatarUrl }}
         tournament={bundle.tournament}
         registration={registration}
         payment={payment}
         squad={squad}
         announcements={bundle.announcements}
         matches={matches}
+        publishedMatches={bundle.matches as PublicMatch[]}
         leaderboardPreview={bundle.leaderboardPreview}
         canViewRoomCredentials={canViewRoomCredentials}
         initialNotifications={notifications}

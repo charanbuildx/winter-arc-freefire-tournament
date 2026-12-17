@@ -4,27 +4,40 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
-  CheckCircle2,
+  Calendar,
   Download,
-  Edit3,
-  Eye,
   FileSpreadsheet,
+  FileText,
   Gamepad2,
+  Image as ImageIcon,
   Layout,
+  LayoutDashboard,
   Megaphone,
   QrCode,
-  Search,
   Settings,
   Shield,
   Trophy,
+  UserCheck,
+  UserCircle2,
   Users,
-  Wallet,
-  XCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { SignOutButton } from "@/components/ui/SignOutButton";
 import { DirectVisualEditor } from "@/components/admin/DirectVisualEditor";
+import { LeaderboardShowcaseClient } from "@/components/leaderboard/LeaderboardShowcaseClient";
+import { OrganizerProfileSection } from "@/components/admin/organizer/OrganizerProfileSection";
+import { RegisteredPlayersSection } from "@/components/admin/organizer/RegisteredPlayersSection";
+import { PlayersTeamManagementSection } from "@/components/admin/organizer/PlayersTeamManagementSection";
+import { UploadedPaymentPhotosSection } from "@/components/admin/organizer/UploadedPaymentPhotosSection";
+import { PaymentsVerificationSection } from "@/components/admin/organizer/PaymentsVerificationSection";
+import { MatchFixturesSection } from "@/components/admin/organizer/MatchFixturesSection";
+import { PdfReportsSection } from "@/components/admin/organizer/PdfReportsSection";
+import type {
+  AdminRegistrationRow,
+  NormalizedRegistrationRow,
+} from "@/components/admin/organizer/types";
+import type { ManualPaymentMethod } from "@/lib/payments/provider";
+import type { PhotoDataFetcher } from "@/lib/pdf/organizer-report";
 import { calculateRevenueStats } from "@/lib/revenue";
 import { computeSlotAvailability } from "@/lib/slots";
 import { notifySlotChange } from "@/hooks/useLiveSlots";
@@ -33,13 +46,12 @@ import type {
   Announcement,
   ContactInfo,
   FaqItem,
+  LeaderboardEntry,
   Match,
   MatchResult,
-  Payment,
   PaymentEvent,
+  Profile,
   Registration,
-  Squad,
-  SquadMember,
   Tournament,
   TournamentVisualOverrides,
   UpiConfig,
@@ -47,22 +59,19 @@ import type {
   VisualSectionsConfig,
 } from "@/types/database";
 
-export interface AdminRegistrationRow extends Registration {
-  payments: Payment | Payment[] | null;
-  squads:
-    | (Squad & { squad_members: SquadMember[] })
-    | (Squad & { squad_members: SquadMember[] })[]
-    | null;
-}
+export type { AdminRegistrationRow };
 
 interface OrganizerDashboardClientProps {
   userRole: UserRole;
+  organizerProfile: Profile;
   tournament: Tournament;
   registrations: AdminRegistrationRow[];
   paymentEvents: PaymentEvent[];
   announcements: Announcement[];
   matches: Match[];
   matchResults: MatchResult[];
+  leaderboardEntries: LeaderboardEntry[];
+  publishedMatchesCount: number;
   upiConfig: UpiConfig;
   contactInfo: ContactInfo;
   faqItems: FaqItem[];
@@ -70,16 +79,30 @@ interface OrganizerDashboardClientProps {
   tournamentVisuals: TournamentVisualOverrides;
 }
 
-type TabKey = "overview" | "registrations" | "payments" | "settings" | "visual" | "matches";
+type TabKey =
+  | "overview"
+  | "profile"
+  | "players"
+  | "team_management"
+  | "payment_photos"
+  | "payments"
+  | "fixtures"
+  | "leaderboard"
+  | "settings"
+  | "announcements"
+  | "reports";
 
 export function OrganizerDashboardClient({
   userRole,
+  organizerProfile,
   tournament,
   registrations,
   paymentEvents,
   announcements,
   matches,
   matchResults,
+  leaderboardEntries,
+  publishedMatchesCount,
   upiConfig,
   contactInfo,
   faqItems,
@@ -88,17 +111,12 @@ export function OrganizerDashboardClient({
 }: OrganizerDashboardClientProps) {
   const router = useRouter();
   const [tab, setTab] = useState<TabKey>("overview");
-  const [search, setSearch] = useState("");
-  const [paySearch, setPaySearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | "individual" | "squad">("all");
-  const [payFilter, setPayFilter] = useState<string>("all");
+  const [showVisualEditor, setShowVisualEditor] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Screenshot & Edit Registration modals
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [verifyNotes, setVerifyNotes] = useState<Record<string, string>>({});
   const [editingReg, setEditingReg] = useState<{
     id: string;
     registration_code: string;
@@ -109,7 +127,6 @@ export function OrganizerDashboardClient({
     registration_status: Registration["registration_status"];
   } | null>(null);
 
-  // Tournament & UPI edit state
   const [tourForm, setTourForm] = useState({
     title: tournament.title,
     organizer_brand: tournament.organizer_brand ?? "IQOOXLUCKY",
@@ -141,7 +158,6 @@ export function OrganizerDashboardClient({
   const [contactForm, setContactForm] = useState<ContactInfo>(contactInfo);
   const [faqText, setFaqText] = useState(JSON.stringify(faqItems, null, 2));
 
-  // Announcements & Matches state
   const [annTitle, setAnnTitle] = useState("");
   const [annMsg, setAnnMsg] = useState("");
 
@@ -161,11 +177,16 @@ export function OrganizerDashboardClient({
     is_approved: true,
   });
 
-  const normalizedRows = useMemo(() => {
+  const normalizedRows: NormalizedRegistrationRow[] = useMemo(() => {
     return registrations.map((r) => {
       const payment = Array.isArray(r.payments) ? r.payments[0] ?? null : r.payments;
       const squad = Array.isArray(r.squads) ? r.squads[0] ?? null : r.squads;
-      return { ...r, payment, squad };
+      return {
+        ...r,
+        payment,
+        squad,
+        player_photo_ref: r.photo_path || r.player_photo_ref || null,
+      };
     });
   }, [registrations]);
 
@@ -202,51 +223,18 @@ export function OrganizerDashboardClient({
 
   const pendingRevenue = Math.max(0, stats.totalExpectedRevenue - stats.totalCollectedRevenue);
 
-  // Detect duplicate UTR strings across active payments
-  const utrFrequency = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const r of normalizedRows) {
-      const u = r.payment?.utr_number?.trim().toUpperCase();
-      if (u) map.set(u, (map.get(u) ?? 0) + 1);
-    }
-    return map;
-  }, [normalizedRows]);
-
-  const filteredRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return normalizedRows.filter((r) => {
-      if (typeFilter !== "all" && r.registration_type !== typeFilter) return false;
-      const pStatus = r.payment?.payment_status ?? "unpaid";
-      if (payFilter !== "all" && pStatus !== payFilter) return false;
-      if (!q) return true;
-      const squadMatch = r.squad?.squad_name.toLowerCase().includes(q);
-      const memberUidMatch = r.squad?.squad_members?.some((m) =>
-        m.free_fire_uid.toLowerCase().includes(q)
-      );
-      return (
-        r.registration_code.toLowerCase().includes(q) ||
-        r.player_name.toLowerCase().includes(q) ||
-        r.free_fire_name.toLowerCase().includes(q) ||
-        r.player_uid.toLowerCase().includes(q) ||
-        r.email.toLowerCase().includes(q) ||
-        r.phone.toLowerCase().includes(q) ||
-        Boolean(squadMatch) ||
-        Boolean(memberUidMatch)
-      );
-    });
-  }, [normalizedRows, search, typeFilter, payFilter]);
-
-  const filteredPayments = useMemo(() => {
-    const q = paySearch.trim().toLowerCase();
-    if (!q) return normalizedRows;
-    return normalizedRows.filter(
-      (r) =>
-        r.registration_code.toLowerCase().includes(q) ||
-        r.player_name.toLowerCase().includes(q) ||
-        (r.squad?.squad_name.toLowerCase().includes(q) ?? false) ||
-        (r.payment?.utr_number?.toLowerCase().includes(q) ?? false)
+  const fetchPhotoData: PhotoDataFetcher = async (photoRef) => {
+    const res = await fetch(
+      `/api/admin/organizer/photo?path=${encodeURIComponent(photoRef)}&mode=dataurl`
     );
-  }, [normalizedRows, paySearch]);
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      dataUrl?: string;
+      mimeType?: string;
+    } | null;
+    if (!data?.dataUrl) return null;
+    return { dataUrl: data.dataUrl, mimeType: data.mimeType || "image/jpeg" };
+  };
 
   async function viewScreenshot(path: string) {
     setErrorMsg(null);
@@ -263,10 +251,13 @@ export function OrganizerDashboardClient({
     setPreviewUrl(data.signedUrl);
   }
 
-  async function handleVerifyPayment(
-    paymentId: string,
-    action: "approve" | "reject" | "mark_under_verification" | "mark_refunded"
-  ) {
+  async function handleVerifyPayment(params: {
+    paymentId: string;
+    action: "approve" | "reject" | "manual_paid" | "mark_refunded";
+    notes?: string;
+    confirmedReceived?: boolean;
+    manualMethod?: ManualPaymentMethod;
+  }) {
     setBusy(true);
     setErrorMsg(null);
     setStatusMessage(null);
@@ -275,9 +266,11 @@ export function OrganizerDashboardClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          payment_id: paymentId,
-          action,
-          notes: verifyNotes[paymentId] || undefined,
+          payment_id: params.paymentId,
+          action: params.action,
+          notes: params.notes,
+          confirmed_received: params.confirmedReceived,
+          manual_method: params.manualMethod,
         }),
       });
       const data = await res.json();
@@ -361,9 +354,9 @@ export function OrganizerDashboardClient({
       if (error) throw error;
       const { data } = supabase.storage.from("site-assets").getPublicUrl(filePath);
       setUpiForm((prev) => ({ ...prev, upi_qr_url: data.publicUrl }));
-      setStatusMessage("UPI QR uploaded! Click 'Save Tournament & UPI Settings' to publish.");
+      setStatusMessage("UPI QR uploaded! Click Save Tournament & UPI Settings to apply.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "QR upload failed");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to upload QR");
     } finally {
       setBusy(false);
     }
@@ -377,59 +370,57 @@ export function OrganizerDashboardClient({
     try {
       let parsedFaq: FaqItem[] = [];
       try {
-        parsedFaq = JSON.parse(faqText || "[]");
+        parsedFaq = JSON.parse(faqText) as FaqItem[];
       } catch {
-        throw new Error("FAQ JSON is invalid. Please fix syntax before saving.");
+        throw new Error("FAQ JSON is invalid. Keep valid JSON array format.");
       }
 
+      const rulesArray = tourForm.rulesText
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       const res = await fetch("/api/admin/organizer/tournament", {
-        method: "PATCH",
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tournament_id: tournament.id,
-          tournament: {
-            title: tourForm.title,
-            organizer_brand: tourForm.organizer_brand,
-            description: tourForm.description,
-            tournament_date: tourForm.tournament_date,
-            registration_opens_at: tourForm.registration_opens_at
-              ? new Date(tourForm.registration_opens_at).toISOString()
-              : null,
-            start_time: tourForm.start_time || null,
-            registration_deadline: tourForm.registration_deadline
-              ? new Date(tourForm.registration_deadline).toISOString()
-              : null,
-            individual_fee: Number(tourForm.individual_fee),
-            squad_fee: Number(tourForm.squad_fee),
-            squad_size: Number(tourForm.squad_size),
-            solo_slot_limit: Math.max(1, Number(tourForm.solo_slot_limit || 12)),
-            squad_slot_limit: Math.max(1, Number(tourForm.squad_slot_limit || 12)),
-            registration_limit: tourForm.registration_limit
-              ? Number(tourForm.registration_limit)
-              : null,
-            prize_pool: tourForm.prize_pool || null,
-            status: tourForm.status,
-            rules: tourForm.rulesText
-              .split("\n")
-              .map((l) => l.trim())
-              .filter(Boolean),
-            match_info: {
-              mode: tourForm.mode,
-              maps: tourForm.maps,
-              scoring_system: tourForm.scoring_system,
-              check_in_window: tourForm.check_in_window,
-            },
+          title: tourForm.title,
+          organizer_brand: tourForm.organizer_brand,
+          description: tourForm.description,
+          tournament_date: tourForm.tournament_date,
+          registration_opens_at: tourForm.registration_opens_at
+            ? new Date(tourForm.registration_opens_at).toISOString()
+            : null,
+          start_time: tourForm.start_time || null,
+          registration_deadline: tourForm.registration_deadline
+            ? new Date(tourForm.registration_deadline).toISOString()
+            : null,
+          individual_fee: Number(tourForm.individual_fee),
+          squad_fee: Number(tourForm.squad_fee),
+          squad_size: Number(tourForm.squad_size),
+          solo_slot_limit: Math.max(1, Number(tourForm.solo_slot_limit) || 12),
+          squad_slot_limit: Math.max(1, Number(tourForm.squad_slot_limit) || 12),
+          registration_limit: tourForm.registration_limit
+            ? Number(tourForm.registration_limit)
+            : null,
+          prize_pool: tourForm.prize_pool || null,
+          status: tourForm.status,
+          rules: rulesArray,
+          match_info: {
+            mode: tourForm.mode,
+            maps: tourForm.maps,
+            scoring_system: tourForm.scoring_system,
+            check_in_window: tourForm.check_in_window,
           },
-          settings: {
-            upi_config: upiForm,
-            contact_info: contactForm,
-            faq_items: parsedFaq,
-          },
+          upi_config: upiForm,
+          contact_info: contactForm,
+          faq_items: parsedFaq,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Save failed");
-      setStatusMessage("Tournament, UPI QR, Contact, and FAQ settings saved to Supabase.");
+      if (!res.ok) throw new Error(data.error || "Failed to save configuration");
+      setStatusMessage("Tournament & UPI settings updated successfully.");
       notifySlotChange();
       router.refresh();
     } catch (err) {
@@ -442,6 +433,7 @@ export function OrganizerDashboardClient({
   async function handlePublishAnnouncement(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await fetch("/api/admin/organizer/announcements", {
         method: "POST",
@@ -452,13 +444,14 @@ export function OrganizerDashboardClient({
           message: annMsg,
         }),
       });
-      if (!res.ok) throw new Error("Failed to publish announcement");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to publish announcement");
       setAnnTitle("");
       setAnnMsg("");
-      setStatusMessage("Announcement published and players notified.");
+      setStatusMessage("Announcement published.");
       router.refresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Error");
+      setErrorMsg(err instanceof Error ? err.message : "Error publishing announcement");
     } finally {
       setBusy(false);
     }
@@ -467,6 +460,7 @@ export function OrganizerDashboardClient({
   async function handleCreateMatch(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await fetch("/api/admin/organizer/matches", {
         method: "POST",
@@ -511,6 +505,7 @@ export function OrganizerDashboardClient({
   async function handleSaveResult(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await fetch("/api/admin/organizer/results", {
         method: "POST",
@@ -533,17 +528,51 @@ export function OrganizerDashboardClient({
     }
   }
 
+  // Exact 11 navigation tabs required in specification
+  const navItems: {
+    key: TabKey;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { key: "overview", label: "Overview", icon: LayoutDashboard },
+    { key: "profile", label: "My Profile", icon: UserCircle2 },
+    { key: "players", label: "Registered Players", icon: Users },
+    { key: "team_management", label: "Players & Team Management", icon: UserCheck },
+    { key: "payment_photos", label: "Uploaded Payment Photos", icon: ImageIcon },
+    { key: "payments", label: "Payments", icon: QrCode },
+    { key: "fixtures", label: "Match Fixtures & Scheduling", icon: Calendar },
+    { key: "leaderboard", label: "Leaderboard", icon: Trophy },
+    { key: "settings", label: "Tournament Settings", icon: Settings },
+    { key: "announcements", label: "Announcements", icon: Megaphone },
+    { key: "reports", label: "PDF & Reports", icon: FileText },
+  ];
+
   return (
     <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/10 pb-6">
-        <div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.22em] text-sky-400">
-            <Shield className="h-3.5 w-3.5" /> {tournament.organizer_brand || "IQOOXLUCKY"} Operations
-          </span>
-          <h1 className="mt-1 font-display text-3xl font-bold uppercase text-metallic sm:text-4xl">
-            ORGANIZER ADMIN DASHBOARD
-          </h1>
+        <div className="flex items-center gap-4">
+          {organizerProfile.avatar_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={organizerProfile.avatar_url}
+              alt={organizerProfile.full_name || "Tournament Organizer"}
+              className="h-12 w-12 rounded-2xl border border-sky-400/40 object-cover"
+            />
+          ) : (
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-400/40 bg-sky-500/15 font-display text-xl font-bold text-sky-300">
+              {(organizerProfile.full_name || "O").slice(0, 1).toUpperCase()}
+            </div>
+          )}
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.22em] text-sky-400">
+              <Shield className="h-3.5 w-3.5" /> {tournament.organizer_brand || "IQOOXLUCKY"} •{" "}
+              {organizerProfile.full_name || "Tournament Organizer"}
+            </span>
+            <h1 className="mt-0.5 font-display text-2xl font-bold uppercase text-metallic sm:text-4xl">
+              ORGANIZER CONTROL CENTER
+            </h1>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           {userRole === "super_admin" && (
@@ -569,21 +598,14 @@ export function OrganizerDashboardClient({
 
       {/* Navigation Tabs */}
       <div className="mt-6 flex flex-wrap gap-2">
-        {[
-          { key: "overview", label: "Overview & Revenue", icon: Wallet },
-          { key: "registrations", label: "Registrations & Squads", icon: Users },
-          { key: "payments", label: "Payment Verification", icon: QrCode },
-          { key: "settings", label: "Tournament & UPI Config", icon: Settings },
-          { key: "visual", label: "Visual Editor", icon: Layout },
-          { key: "matches", label: "Matches & Leaderboard", icon: Trophy },
-        ].map((item) => (
+        {navItems.map((item) => (
           <button
             key={item.key}
             type="button"
-            onClick={() => setTab(item.key as TabKey)}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold uppercase tracking-wider transition ${
+            onClick={() => setTab(item.key)}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider transition ${
               tab === item.key
-                ? "border border-sky-400/40 bg-sky-500/20 text-sky-200"
+                ? "border border-sky-400/45 bg-sky-500/20 text-sky-200 shadow-[0_0_18px_rgba(56,189,248,0.18)]"
                 : "border border-slate-200/10 bg-white/[0.03] text-slate-400 hover:text-white"
             }`}
           >
@@ -604,7 +626,7 @@ export function OrganizerDashboardClient({
         </div>
       )}
 
-      {/* TAB 1: OVERVIEW & REVENUE */}
+      {/* TAB 1: OVERVIEW */}
       {tab === "overview" && (
         <div className="mt-6 space-y-6">
           <div className="grid gap-4 md:grid-cols-2">
@@ -664,8 +686,14 @@ export function OrganizerDashboardClient({
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
             {[
               { label: "Total Registrations", value: stats.totalRegistrations },
-              { label: "Solo Occupied / Max", value: `${slotBreakdown.solo.occupied} / ${slotBreakdown.solo.limit}` },
-              { label: "Squad Occupied / Max", value: `${slotBreakdown.squad.occupied} / ${slotBreakdown.squad.limit}` },
+              {
+                label: "Solo Occupied / Max",
+                value: `${slotBreakdown.solo.occupied} / ${slotBreakdown.solo.limit}`,
+              },
+              {
+                label: "Squad Occupied / Max",
+                value: `${slotBreakdown.squad.occupied} / ${slotBreakdown.squad.limit}`,
+              },
               { label: "Total Players", value: stats.totalRegisteredPlayers },
               { label: "Approved Registrations", value: slotBreakdown.approvedCount },
               { label: "Pending Payment Regs", value: slotBreakdown.pendingCount },
@@ -676,9 +704,7 @@ export function OrganizerDashboardClient({
             ].map((card) => (
               <div key={card.label} className="glass-panel rounded-2xl p-5">
                 <p className="text-xs uppercase tracking-wider text-slate-400">{card.label}</p>
-                <p className="mt-2 font-mono-code text-2xl font-bold text-white">
-                  {card.value}
-                </p>
+                <p className="mt-2 font-mono-code text-2xl font-bold text-white">{card.value}</p>
               </div>
             ))}
           </div>
@@ -721,648 +747,638 @@ export function OrganizerDashboardClient({
         </div>
       )}
 
-      {/* TAB 2: REGISTRATIONS */}
-      {tab === "registrations" && (
-        <div className="mt-6 space-y-4">
-          <div className="glass-panel flex flex-wrap gap-3 rounded-2xl p-4">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search player, UID, phone, email, or WA-2026-..."
-                className="input-esports pl-10"
-              />
-            </div>
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as "all" | "individual" | "squad")}
-              className="input-esports w-auto min-w-[150px]"
-            >
-              <option value="all">All Types</option>
-              <option value="individual">Individual</option>
-              <option value="squad">Squad</option>
-            </select>
-            <select
-              value={payFilter}
-              onChange={(e) => setPayFilter(e.target.value)}
-              className="input-esports w-auto min-w-[170px]"
-            >
-              <option value="all">All Payment Statuses</option>
-              <option value="unpaid">Pending (Unpaid)</option>
-              <option value="submitted">Submitted</option>
-              <option value="under_verification">Under Verification</option>
-              <option value="approved">Approved</option>
-              <option value="rejected">Rejected</option>
-              <option value="refunded">Refunded</option>
-            </select>
-          </div>
-
-          <div className="glass-panel overflow-hidden rounded-2xl">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs sm:text-sm">
-                <thead className="border-b border-slate-200/10 bg-white/[0.03] text-xs uppercase text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3">Reg ID</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Player / Squad</th>
-                    <th className="px-4 py-3">UID(s)</th>
-                    <th className="px-4 py-3">Contact</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/10">
-                  {filteredRows.map((r) => (
-                    <tr key={r.id} className="hover:bg-white/[0.02]">
-                      <td className="px-4 py-3 font-mono-code font-semibold text-sky-300">
-                        {r.registration_code}
-                      </td>
-                      <td className="px-4 py-3 uppercase text-xs text-slate-300">
-                        {r.registration_type}
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-white">
-                          {r.squad?.squad_name || r.player_name}
-                        </p>
-                        <p className="text-xs text-slate-400">IGN: {r.free_fire_name}</p>
-                      </td>
-                      <td className="px-4 py-3 font-mono-code text-xs text-slate-300">
-                        <div>{r.player_uid}</div>
-                        {r.squad?.squad_members && r.squad.squad_members.length > 1 && (
-                          <div className="text-[10px] text-slate-400">
-                            +{r.squad.squad_members.length - 1} squadmates
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-400">
-                        <div>{r.phone}</div>
-                        <div>{r.email}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-0.5 text-xs uppercase text-sky-300">
-                          {r.registration_status.replace("_", " ")}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right space-x-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditingReg({
-                              id: r.id,
-                              registration_code: r.registration_code,
-                              player_name: r.player_name,
-                              free_fire_name: r.free_fire_name,
-                              phone: r.phone,
-                              email: r.email,
-                              registration_status: r.registration_status,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 text-xs text-sky-400 hover:underline"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" /> Edit
-                        </button>
-                        {r.registration_status !== "cancelled" && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleCancelRegistration(r.id)}
-                            className="text-xs text-rose-400 hover:underline"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredRows.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                        No registrations match your filter.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+      {/* TAB 2: MY PROFILE */}
+      {tab === "profile" && (
+        <OrganizerProfileSection
+          profile={organizerProfile}
+          tournament={tournament}
+          stats={stats}
+          slotBreakdown={slotBreakdown}
+          onStatus={(msg, err) => {
+            setStatusMessage(msg);
+            setErrorMsg(err ?? null);
+          }}
+        />
       )}
 
-      {/* TAB 3: PAYMENTS */}
+      {/* TAB 3: REGISTERED PLAYERS */}
+      {tab === "players" && (
+        <RegisteredPlayersSection
+          rows={normalizedRows}
+          tournament={tournament}
+          busy={busy}
+          onEdit={(reg) => setEditingReg(reg)}
+          onCancel={handleCancelRegistration}
+          fetchPhotoData={fetchPhotoData}
+        />
+      )}
+
+      {/* TAB 4: PLAYERS & TEAM MANAGEMENT */}
+      {tab === "team_management" && (
+        <PlayersTeamManagementSection
+          rows={normalizedRows}
+          tournament={tournament}
+          fetchPhotoData={fetchPhotoData}
+        />
+      )}
+
+      {/* TAB 5: UPLOADED PAYMENT PHOTOS */}
+      {tab === "payment_photos" && <UploadedPaymentPhotosSection rows={normalizedRows} />}
+
+      {/* TAB 6: PAYMENTS VERIFICATION */}
       {tab === "payments" && (
-        <div className="mt-6 space-y-4">
-          <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
-            <div className="relative flex-1 min-w-[240px]">
-              <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={paySearch}
-                onChange={(e) => setPaySearch(e.target.value)}
-                placeholder="Search payment by Registration ID, UTR number, or Player/Squad..."
-                className="input-esports pl-10"
-              />
-            </div>
-            <div className="text-xs text-slate-300">
-              Verified: <strong className="text-emerald-300">{formatINR(stats.totalCollectedRevenue)}</strong> • Pending:{" "}
-              <strong className="text-amber-300">{formatINR(pendingRevenue)}</strong>
-            </div>
-          </div>
+        <PaymentsVerificationSection
+          rows={normalizedRows}
+          paymentEvents={paymentEvents}
+          stats={stats}
+          pendingRevenue={pendingRevenue}
+          busy={busy}
+          onViewScreenshot={viewScreenshot}
+          onVerifyAction={handleVerifyPayment}
+        />
+      )}
 
+      {/* TAB 7: MATCH FIXTURES & SCHEDULING */}
+      {tab === "fixtures" && (
+        <MatchFixturesSection
+          tournamentId={tournament.id}
+          tournamentDate={tournament.tournament_date}
+          rows={normalizedRows}
+          existingMatches={matches}
+          onStatus={(msg, err) => {
+            setStatusMessage(msg);
+            setErrorMsg(err ?? null);
+          }}
+          onJumpToLeaderboard={() => setTab("leaderboard")}
+        />
+      )}
+
+      {/* TAB 8: LEADERBOARD & MATCH CONTROLS */}
+      {tab === "leaderboard" && (
+        <div className="mt-6 space-y-6">
           <div className="grid gap-6 lg:grid-cols-12">
-            <div className="space-y-4 lg:col-span-8">
-              {filteredPayments.map((r) => {
-                const p = r.payment;
-                if (!p) return null;
-                const utrKey = p.utr_number?.trim().toUpperCase();
-                const isDupUtr = utrKey ? (utrFrequency.get(utrKey) ?? 0) > 1 : false;
+            <div className="glass-panel rounded-2xl p-6 lg:col-span-5">
+              <div className="flex items-center gap-2 text-sky-400">
+                <Gamepad2 className="h-5 w-5" />
+                <h2 className="font-display text-xl font-bold uppercase text-white">
+                  Quick Match &amp; Room Credentials
+                </h2>
+              </div>
+              <form onSubmit={handleCreateMatch} className="mt-4 grid gap-3 sm:grid-cols-2">
+                <input
+                  type="text"
+                  required
+                  value={newMatch.match_name}
+                  onChange={(e) => setNewMatch({ ...newMatch, match_name: e.target.value })}
+                  placeholder="Enter match name"
+                  className="input-esports sm:col-span-2"
+                />
+                <input
+                  type="datetime-local"
+                  value={newMatch.match_date}
+                  onChange={(e) => setNewMatch({ ...newMatch, match_date: e.target.value })}
+                  className="input-esports sm:col-span-2"
+                />
+                <input
+                  type="text"
+                  value={newMatch.room_id}
+                  onChange={(e) => setNewMatch({ ...newMatch, room_id: e.target.value })}
+                  placeholder="Room ID"
+                  className="input-esports font-mono-code"
+                />
+                <input
+                  type="text"
+                  value={newMatch.room_password}
+                  onChange={(e) => setNewMatch({ ...newMatch, room_password: e.target.value })}
+                  placeholder="Room Password"
+                  className="input-esports font-mono-code"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="btn-frost rounded-xl px-5 py-2.5 text-xs uppercase sm:col-span-2"
+                >
+                  Create Match
+                </button>
+              </form>
 
-                return (
-                  <div key={p.id} className="glass-panel rounded-2xl p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/10 pb-3">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-code text-base font-bold text-sky-300">
-                          {r.registration_code}
-                        </span>
-                        <span className="text-xs uppercase text-slate-400">
-                          {r.registration_type} • {formatINR(p.amount)}
-                        </span>
-                        {isDupUtr && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
-                            <AlertTriangle className="h-3 w-3" /> Duplicate UTR Alert
-                          </span>
-                        )}
-                      </div>
-                      <span className="rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1 text-xs font-semibold uppercase text-sky-300">
-                        {p.payment_status === "unpaid"
-                          ? "Pending"
-                          : p.payment_status.replace("_", " ")}
-                      </span>
-                    </div>
-
-                    <div className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
-                      <div>
-                        Player / Squad:{" "}
-                        <strong className="text-white">
-                          {r.squad?.squad_name || r.player_name}
-                        </strong>
-                      </div>
-                      <div>
-                        UTR:{" "}
-                        <strong className="font-mono-code text-white">
-                          {p.utr_number || "Not submitted"}
-                        </strong>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center gap-2">
-                      {p.screenshot_path && (
-                        <button
-                          type="button"
-                          onClick={() => viewScreenshot(p.screenshot_path!)}
-                          className="btn-silver inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
-                        >
-                          <Eye className="h-3.5 w-3.5 text-sky-400" /> View Screenshot
-                        </button>
-                      )}
-
-                      <input
-                        type="text"
-                        value={verifyNotes[p.id] ?? ""}
-                        onChange={(e) =>
-                          setVerifyNotes((prev) => ({ ...prev, [p.id]: e.target.value }))
-                        }
-                        placeholder="Verification note / rejection reason"
-                        className="input-esports flex-1 min-w-[180px] py-1.5 text-xs"
-                      />
-
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleVerifyPayment(p.id, "approve")}
-                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Approve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleVerifyPayment(p.id, "reject")}
-                        className="inline-flex items-center gap-1 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/30"
-                      >
-                        <XCircle className="h-3.5 w-3.5" /> Reject
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleVerifyPayment(p.id, "mark_refunded")}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-300/20 bg-white/5 px-3 py-2 text-xs text-slate-300"
-                      >
-                        Refunded
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-              {filteredPayments.length === 0 && (
-                <div className="glass-panel rounded-2xl p-8 text-center text-sm text-slate-400">
-                  No payment records match your search.
-                </div>
-              )}
-            </div>
-
-            <div className="glass-panel h-fit rounded-2xl p-5 lg:col-span-4">
-              <h3 className="font-display text-lg font-bold uppercase text-white">
-                Payment Audit History
-              </h3>
-              <ul className="mt-4 max-h-[520px] space-y-2.5 overflow-y-auto text-xs">
-                {paymentEvents.slice(0, 30).map((ev) => (
+              <ul className="mt-5 space-y-2 text-xs">
+                {matches.map((m) => (
                   <li
-                    key={ev.id}
-                    className="rounded-xl border border-slate-200/10 bg-white/[0.02] p-3"
+                    key={m.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/10 p-3"
                   >
-                    <p className="font-semibold uppercase text-sky-300">{ev.action}</p>
-                    <p className="mt-0.5 text-slate-300">
-                      {ev.previous_status ?? "none"} → {ev.new_status}
-                    </p>
-                    {ev.notes && <p className="mt-1 text-slate-400">{ev.notes}</p>}
-                    <p className="mt-1 text-[10px] text-slate-500">
-                      {formatISTDateTime(ev.created_at)}
-                    </p>
+                    <div>
+                      <p className="font-semibold text-white">
+                        R{m.round_number ?? 1} • {m.lobby_name || m.match_name}
+                      </p>
+                      <p className="font-mono-code text-slate-400">
+                        Room: {m.room_id || "—"} | Pass: {m.room_password || "—"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMatchPublish(m)}
+                      className={`rounded-lg px-3 py-1.5 font-semibold ${
+                        m.results_published
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "bg-white/5 text-slate-300"
+                      }`}
+                    >
+                      {m.results_published ? "Results Published" : "Publish Results"}
+                    </button>
                   </li>
                 ))}
               </ul>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* TAB 4: TOURNAMENT & UPI SETTINGS */}
-      {tab === "settings" && (
-        <form onSubmit={handleSaveConfig} className="mt-6 space-y-6">
-          <div className="glass-panel rounded-2xl p-6">
-            <h2 className="font-display text-2xl font-bold uppercase text-metallic">
-              Tournament Configuration
-            </h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Tournament Title</label>
-                <input
-                  type="text"
-                  value={tourForm.title}
-                  onChange={(e) => setTourForm({ ...tourForm, title: e.target.value })}
-                  className="input-esports"
-                />
+            <div className="glass-panel rounded-2xl p-6 lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sky-400">
+                  <Trophy className="h-5 w-5" />
+                  <h2 className="font-display text-xl font-bold uppercase text-white">
+                    Record Match Results (Leaderboard)
+                  </h2>
+                </div>
+                <Link href="/leaderboard" className="text-xs font-semibold text-sky-300 hover:underline">
+                  Open Public Leaderboard →
+                </Link>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Organizer Brand</label>
-                <input
-                  type="text"
-                  value={tourForm.organizer_brand}
-                  onChange={(e) =>
-                    setTourForm({ ...tourForm, organizer_brand: e.target.value })
-                  }
-                  className="input-esports"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs text-slate-400">Description</label>
-                <textarea
-                  rows={3}
-                  value={tourForm.description}
-                  onChange={(e) => setTourForm({ ...tourForm, description: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Tournament Date</label>
-                <input
-                  type="date"
-                  value={tourForm.tournament_date}
-                  onChange={(e) => setTourForm({ ...tourForm, tournament_date: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Start Time (IST)</label>
-                <input
-                  type="text"
-                  value={tourForm.start_time}
-                  onChange={(e) => setTourForm({ ...tourForm, start_time: e.target.value })}
-                  placeholder="e.g. 18:30 IST"
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  Registration Opening Date & Time
-                </label>
-                <input
-                  type="datetime-local"
-                  value={tourForm.registration_opens_at}
-                  onChange={(e) =>
-                    setTourForm({ ...tourForm, registration_opens_at: e.target.value })
-                  }
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  Registration Closing Deadline
-                </label>
-                <input
-                  type="datetime-local"
-                  value={tourForm.registration_deadline}
-                  onChange={(e) =>
-                    setTourForm({ ...tourForm, registration_deadline: e.target.value })
-                  }
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Status</label>
+              <form onSubmit={handleSaveResult} className="mt-4 grid gap-3 sm:grid-cols-6">
                 <select
-                  value={tourForm.status}
-                  onChange={(e) =>
-                    setTourForm({ ...tourForm, status: e.target.value as Tournament["status"] })
-                  }
-                  className="input-esports"
+                  required
+                  value={resultForm.match_id}
+                  onChange={(e) => setResultForm({ ...resultForm, match_id: e.target.value })}
+                  className="input-esports sm:col-span-3"
                 >
-                  <option value="upcoming">Upcoming</option>
-                  <option value="registration_open">Registration Open</option>
-                  <option value="registration_closed">Registration Closed</option>
-                  <option value="live">Live</option>
-                  <option value="completed">Completed</option>
+                  <option value="">Select Match</option>
+                  {matches.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      R{m.round_number ?? 1} M{m.match_number ?? 1} — {m.match_name}
+                    </option>
+                  ))}
                 </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Prize Pool</label>
-                <input
-                  type="text"
-                  value={tourForm.prize_pool}
-                  onChange={(e) => setTourForm({ ...tourForm, prize_pool: e.target.value })}
-                  placeholder="₹1,000"
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Individual Fee (₹)</label>
-                <input
-                  type="number"
-                  value={tourForm.individual_fee}
+                <select
+                  required
+                  value={resultForm.registration_id}
                   onChange={(e) =>
-                    setTourForm({ ...tourForm, individual_fee: Number(e.target.value) })
+                    setResultForm({ ...resultForm, registration_id: e.target.value })
                   }
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Squad Fee (₹)</label>
-                <input
-                  type="number"
-                  value={tourForm.squad_fee}
-                  onChange={(e) =>
-                    setTourForm({ ...tourForm, squad_fee: Number(e.target.value) })
-                  }
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  Max Solo Slots
-                </label>
+                  className="input-esports sm:col-span-3"
+                >
+                  <option value="">Select Approved Player / Squad</option>
+                  {normalizedRows
+                    .filter((r) => r.registration_status === "approved")
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.registration_code} — {r.squad?.squad_name || r.free_fire_name}
+                      </option>
+                    ))}
+                </select>
                 <input
                   type="number"
                   min={1}
-                  value={tourForm.solo_slot_limit}
+                  required
+                  value={resultForm.placement}
                   onChange={(e) =>
-                    setTourForm({ ...tourForm, solo_slot_limit: Number(e.target.value) })
+                    setResultForm({ ...resultForm, placement: Number(e.target.value) })
                   }
-                  className="input-esports"
+                  placeholder="Placement"
+                  className="input-esports sm:col-span-2"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  Max Squad Slots
-                </label>
                 <input
                   type="number"
-                  min={1}
-                  value={tourForm.squad_slot_limit}
+                  min={0}
+                  required
+                  value={resultForm.kills}
                   onChange={(e) =>
-                    setTourForm({ ...tourForm, squad_slot_limit: Number(e.target.value) })
+                    setResultForm({ ...resultForm, kills: Number(e.target.value) })
                   }
-                  className="input-esports"
+                  placeholder="Kills"
+                  className="input-esports sm:col-span-2"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">
-                  Legacy Combined Limit (Optional)
-                </label>
                 <input
                   type="number"
-                  value={tourForm.registration_limit}
+                  min={0}
+                  required
+                  value={resultForm.points}
                   onChange={(e) =>
-                    setTourForm({ ...tourForm, registration_limit: e.target.value })
+                    setResultForm({ ...resultForm, points: Number(e.target.value) })
                   }
-                  placeholder="Optional"
-                  className="input-esports"
+                  placeholder="Total Pts"
+                  className="input-esports sm:col-span-2"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Tournament Mode</label>
-                <input
-                  type="text"
-                  value={tourForm.mode}
-                  onChange={(e) => setTourForm({ ...tourForm, mode: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Maps</label>
-                <input
-                  type="text"
-                  value={tourForm.maps}
-                  onChange={(e) => setTourForm({ ...tourForm, maps: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Scoring System</label>
-                <input
-                  type="text"
-                  value={tourForm.scoring_system}
-                  onChange={(e) => setTourForm({ ...tourForm, scoring_system: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs text-slate-400">
-                  Tournament Rules (one rule per line)
-                </label>
-                <textarea
-                  rows={6}
-                  value={tourForm.rulesText}
-                  onChange={(e) => setTourForm({ ...tourForm, rulesText: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="btn-frost rounded-xl px-5 py-2.5 text-xs uppercase sm:col-span-3"
+                >
+                  Save Approved Score
+                </button>
+              </form>
+              <p className="mt-3 text-xs text-slate-400">
+                Recorded match rows: <strong>{matchResults.length}</strong>. Toggle &ldquo;Publish
+                Results&rdquo; on a match to display approved scores publicly.
+              </p>
             </div>
           </div>
 
-          <div className="glass-panel rounded-2xl p-6">
-            <h2 className="font-display text-2xl font-bold uppercase text-metallic">
-              UPI QR Payment Settings
-            </h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">UPI ID</label>
-                <input
-                  type="text"
-                  value={upiForm.upi_id}
-                  onChange={(e) => setUpiForm({ ...upiForm, upi_id: e.target.value })}
-                  placeholder="organizer@upi"
-                  className="input-esports font-mono-code"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-400">Payee Name</label>
-                <input
-                  type="text"
-                  value={upiForm.payee_name}
-                  onChange={(e) => setUpiForm({ ...upiForm, payee_name: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs text-slate-400">
-                  Upload / Replace Custom UPI QR Image (Optional — Dynamic QR also generates from
-                  UPI ID)
-                </label>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleQrUpload(f);
-                  }}
-                  className="input-esports text-xs"
-                />
-                {upiForm.upi_qr_url && (
-                  <p className="mt-1 truncate text-xs text-sky-400">
-                    Current QR: {upiForm.upi_qr_url}
-                  </p>
-                )}
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs text-slate-400">Payment Instructions</label>
-                <textarea
-                  rows={2}
-                  value={upiForm.instructions}
-                  onChange={(e) => setUpiForm({ ...upiForm, instructions: e.target.value })}
-                  className="input-esports"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="glass-panel rounded-2xl p-6">
-            <h2 className="font-display text-2xl font-bold uppercase text-metallic">
-              Contact, Social Links & FAQ
-            </h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <input
-                type="text"
-                value={contactForm.support_email}
-                onChange={(e) =>
-                  setContactForm({ ...contactForm, support_email: e.target.value })
-                }
-                placeholder="Support Email"
-                className="input-esports"
-              />
-              <input
-                type="text"
-                value={contactForm.support_phone}
-                onChange={(e) =>
-                  setContactForm({ ...contactForm, support_phone: e.target.value })
-                }
-                placeholder="Support Phone"
-                className="input-esports"
-              />
-              <input
-                type="url"
-                value={contactForm.discord_url}
-                onChange={(e) => setContactForm({ ...contactForm, discord_url: e.target.value })}
-                placeholder="Discord Invite URL"
-                className="input-esports"
-              />
-              <input
-                type="url"
-                value={contactForm.instagram_url}
-                onChange={(e) =>
-                  setContactForm({ ...contactForm, instagram_url: e.target.value })
-                }
-                placeholder="Instagram URL"
-                className="input-esports"
-              />
-              <input
-                type="url"
-                value={contactForm.youtube_url}
-                onChange={(e) => setContactForm({ ...contactForm, youtube_url: e.target.value })}
-                placeholder="YouTube URL"
-                className="input-esports"
-              />
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-sky-300">
-                  Official WhatsApp Group Invitation URL (Shown on Payment Confirmation &amp; Contact Pages)
-                </label>
-                <input
-                  type="url"
-                  value={contactForm.whatsapp_channel_url}
-                  onChange={(e) =>
-                    setContactForm({ ...contactForm, whatsapp_channel_url: e.target.value })
-                  }
-                  placeholder="https://chat.whatsapp.com/..."
-                  className="input-esports"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs text-slate-400">FAQ JSON Array</label>
-                <textarea
-                  rows={4}
-                  value={faqText}
-                  onChange={(e) => setFaqText(e.target.value)}
-                  className="input-esports font-mono-code text-xs"
-                />
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={busy}
-            className="btn-frost rounded-xl px-8 py-3.5 text-sm uppercase tracking-wider"
-          >
-            {busy ? "Saving..." : "Save Tournament & UPI Settings"}
-          </button>
-        </form>
-      )}
-
-      {/* TAB 5: RESTRICTED VISUAL EDITOR */}
-      {tab === "visual" && (
-        <div className="mt-6">
-          <DirectVisualEditor
-            mode="organizer"
-            tournament={tournament}
-            visualSections={visualSections}
-            tournamentVisuals={tournamentVisuals}
+          <LeaderboardShowcaseClient
+            entries={leaderboardEntries}
+            publishedMatchesCount={publishedMatchesCount}
+            tournamentTitle={tournament.title}
+            compact
           />
         </div>
       )}
 
-      {/* TAB 6: ANNOUNCEMENTS, MATCHES & LEADERBOARD */}
-      {tab === "matches" && (
+      {/* TAB 9: TOURNAMENT SETTINGS */}
+      {tab === "settings" && (
+        <div className="mt-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-2xl font-bold uppercase text-metallic">
+              Tournament &amp; UPI Settings
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowVisualEditor((v) => !v)}
+              className="btn-silver inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+            >
+              <Layout className="h-3.5 w-3.5 text-sky-400" />
+              <span>{showVisualEditor ? "Show Settings Form" : "Open Visual Section Editor"}</span>
+            </button>
+          </div>
+
+          {showVisualEditor ? (
+            <DirectVisualEditor
+              mode="organizer"
+              tournament={tournament}
+              visualSections={visualSections}
+              tournamentVisuals={tournamentVisuals}
+            />
+          ) : (
+            <form onSubmit={handleSaveConfig} className="space-y-6">
+              <div className="glass-panel rounded-2xl p-6">
+                <h3 className="font-display text-xl font-bold uppercase text-white">
+                  Tournament Configuration
+                </h3>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Tournament Title</label>
+                    <input
+                      type="text"
+                      value={tourForm.title}
+                      onChange={(e) => setTourForm({ ...tourForm, title: e.target.value })}
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Organizer Brand</label>
+                    <input
+                      type="text"
+                      value={tourForm.organizer_brand}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, organizer_brand: e.target.value })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs text-slate-400">Description</label>
+                    <textarea
+                      rows={3}
+                      value={tourForm.description}
+                      onChange={(e) => setTourForm({ ...tourForm, description: e.target.value })}
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Tournament Date</label>
+                    <input
+                      type="date"
+                      value={tourForm.tournament_date}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, tournament_date: e.target.value })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Start Time (IST)</label>
+                    <input
+                      type="text"
+                      value={tourForm.start_time}
+                      onChange={(e) => setTourForm({ ...tourForm, start_time: e.target.value })}
+                      placeholder="Enter start time (IST)"
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">
+                      Registration Opening Date &amp; Time
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={tourForm.registration_opens_at}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, registration_opens_at: e.target.value })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">
+                      Registration Closing Deadline
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={tourForm.registration_deadline}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, registration_deadline: e.target.value })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Status</label>
+                    <select
+                      value={tourForm.status}
+                      onChange={(e) =>
+                        setTourForm({
+                          ...tourForm,
+                          status: e.target.value as Tournament["status"],
+                        })
+                      }
+                      className="input-esports"
+                    >
+                      <option value="upcoming">Upcoming</option>
+                      <option value="registration_open">Registration Open</option>
+                      <option value="registration_closed">Registration Closed</option>
+                      <option value="live">Live</option>
+                      <option value="completed">Completed</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Prize Pool</label>
+                    <input
+                      type="text"
+                      value={tourForm.prize_pool}
+                      onChange={(e) => setTourForm({ ...tourForm, prize_pool: e.target.value })}
+                      placeholder="Enter prize pool"
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Individual Fee (₹)</label>
+                    <input
+                      type="number"
+                      value={tourForm.individual_fee}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, individual_fee: Number(e.target.value) })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Squad Fee (₹)</label>
+                    <input
+                      type="number"
+                      value={tourForm.squad_fee}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, squad_fee: Number(e.target.value) })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Max Solo Slots</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={tourForm.solo_slot_limit}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, solo_slot_limit: Number(e.target.value) })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Max Squad Slots</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={tourForm.squad_slot_limit}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, squad_slot_limit: Number(e.target.value) })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">
+                      Legacy Combined Limit (Optional)
+                    </label>
+                    <input
+                      type="number"
+                      value={tourForm.registration_limit}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, registration_limit: e.target.value })
+                      }
+                      placeholder="Optional"
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Tournament Mode</label>
+                    <input
+                      type="text"
+                      value={tourForm.mode}
+                      onChange={(e) => setTourForm({ ...tourForm, mode: e.target.value })}
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Maps</label>
+                    <input
+                      type="text"
+                      value={tourForm.maps}
+                      onChange={(e) => setTourForm({ ...tourForm, maps: e.target.value })}
+                      className="input-esports"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Scoring System</label>
+                    <input
+                      type="text"
+                      value={tourForm.scoring_system}
+                      onChange={(e) =>
+                        setTourForm({ ...tourForm, scoring_system: e.target.value })
+                      }
+                      className="input-esports"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs text-slate-400">
+                      Tournament Rules (one rule per line)
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={tourForm.rulesText}
+                      onChange={(e) => setTourForm({ ...tourForm, rulesText: e.target.value })}
+                      className="input-esports"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="glass-panel rounded-2xl p-6">
+                <h3 className="font-display text-xl font-bold uppercase text-white">
+                  UPI QR Payment Settings
+                </h3>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">UPI ID</label>
+                    <input
+                      type="text"
+                      value={upiForm.upi_id}
+                      onChange={(e) => setUpiForm({ ...upiForm, upi_id: e.target.value })}
+                      placeholder="Enter organizer UPI ID"
+                      className="input-esports font-mono-code"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-400">Payee Name</label>
+                    <input
+                      type="text"
+                      value={upiForm.payee_name}
+                      onChange={(e) => setUpiForm({ ...upiForm, payee_name: e.target.value })}
+                      className="input-esports"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs text-slate-400">
+                      Upload / Replace Custom UPI QR Image
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleQrUpload(f);
+                      }}
+                      className="input-esports text-xs"
+                    />
+                    {upiForm.upi_qr_url && (
+                      <p className="mt-1 truncate text-xs text-sky-400">
+                        Current QR: {upiForm.upi_qr_url}
+                      </p>
+                    )}
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs text-slate-400">Payment Instructions</label>
+                    <textarea
+                      rows={2}
+                      value={upiForm.instructions}
+                      onChange={(e) => setUpiForm({ ...upiForm, instructions: e.target.value })}
+                      className="input-esports"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="glass-panel rounded-2xl p-6">
+                <h3 className="font-display text-xl font-bold uppercase text-white">
+                  Contact, Social Links &amp; FAQ
+                </h3>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={contactForm.support_email}
+                    onChange={(e) =>
+                      setContactForm({ ...contactForm, support_email: e.target.value })
+                    }
+                    placeholder="Support Email"
+                    className="input-esports"
+                  />
+                  <input
+                    type="text"
+                    value={contactForm.support_phone}
+                    onChange={(e) =>
+                      setContactForm({ ...contactForm, support_phone: e.target.value })
+                    }
+                    placeholder="Support Phone"
+                    className="input-esports"
+                  />
+                  <input
+                    type="url"
+                    value={contactForm.discord_url}
+                    onChange={(e) =>
+                      setContactForm({ ...contactForm, discord_url: e.target.value })
+                    }
+                    placeholder="Discord Invite URL"
+                    className="input-esports"
+                  />
+                  <input
+                    type="url"
+                    value={contactForm.instagram_url}
+                    onChange={(e) =>
+                      setContactForm({ ...contactForm, instagram_url: e.target.value })
+                    }
+                    placeholder="Instagram URL"
+                    className="input-esports"
+                  />
+                  <input
+                    type="url"
+                    value={contactForm.youtube_url}
+                    onChange={(e) =>
+                      setContactForm({ ...contactForm, youtube_url: e.target.value })
+                    }
+                    placeholder="YouTube URL"
+                    className="input-esports"
+                  />
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-sky-300">
+                      Official WhatsApp Group Invitation URL
+                    </label>
+                    <input
+                      type="url"
+                      value={contactForm.whatsapp_channel_url}
+                      onChange={(e) =>
+                        setContactForm({
+                          ...contactForm,
+                          whatsapp_channel_url: e.target.value,
+                        })
+                      }
+                      placeholder="https://chat.whatsapp.com/..."
+                      className="input-esports"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs text-slate-400">FAQ JSON Array</label>
+                    <textarea
+                      rows={4}
+                      value={faqText}
+                      onChange={(e) => setFaqText(e.target.value)}
+                      className="input-esports font-mono-code text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="btn-frost rounded-xl px-8 py-3.5 text-sm uppercase tracking-wider"
+              >
+                {busy ? "Saving..." : "Save Tournament & UPI Settings"}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* TAB 10: ANNOUNCEMENTS */}
+      {tab === "announcements" && (
         <div className="mt-6 grid gap-6 lg:grid-cols-2">
           <div className="glass-panel rounded-2xl p-6">
             <div className="flex items-center gap-2 text-sky-400">
@@ -1381,11 +1397,11 @@ export function OrganizerDashboardClient({
                 className="input-esports"
               />
               <textarea
-                rows={3}
+                rows={4}
                 required
                 value={annMsg}
                 onChange={(e) => setAnnMsg(e.target.value)}
-                placeholder="Message to all players"
+                placeholder="Message to all registered players"
                 className="input-esports"
               />
               <button
@@ -1393,177 +1409,44 @@ export function OrganizerDashboardClient({
                 disabled={busy}
                 className="btn-frost rounded-xl px-5 py-2.5 text-xs uppercase"
               >
-                Publish & Notify Players
+                Publish &amp; Notify Players
               </button>
             </form>
-            <ul className="mt-5 space-y-2 text-xs">
-              {announcements.map((a) => (
-                <li key={a.id} className="rounded-xl border border-slate-200/10 p-3">
-                  <p className="font-semibold text-white">{a.title}</p>
-                  <p className="mt-0.5 text-slate-400">{a.message}</p>
-                </li>
-              ))}
-            </ul>
           </div>
 
           <div className="glass-panel rounded-2xl p-6">
-            <div className="flex items-center gap-2 text-sky-400">
-              <Gamepad2 className="h-5 w-5" />
-              <h2 className="font-display text-xl font-bold uppercase text-white">
-                Create Match & Room Details
-              </h2>
-            </div>
-            <form onSubmit={handleCreateMatch} className="mt-4 grid gap-3 sm:grid-cols-2">
-              <input
-                type="text"
-                required
-                value={newMatch.match_name}
-                onChange={(e) => setNewMatch({ ...newMatch, match_name: e.target.value })}
-                placeholder="Match Name (e.g. Qualifier Lobby 1)"
-                className="input-esports sm:col-span-2"
-              />
-              <input
-                type="datetime-local"
-                value={newMatch.match_date}
-                onChange={(e) => setNewMatch({ ...newMatch, match_date: e.target.value })}
-                className="input-esports sm:col-span-2"
-              />
-              <input
-                type="text"
-                value={newMatch.room_id}
-                onChange={(e) => setNewMatch({ ...newMatch, room_id: e.target.value })}
-                placeholder="Room ID"
-                className="input-esports font-mono-code"
-              />
-              <input
-                type="text"
-                value={newMatch.room_password}
-                onChange={(e) => setNewMatch({ ...newMatch, room_password: e.target.value })}
-                placeholder="Room Password"
-                className="input-esports font-mono-code"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="btn-frost rounded-xl px-5 py-2.5 text-xs uppercase sm:col-span-2"
-              >
-                Create Match
-              </button>
-            </form>
-
-            <ul className="mt-5 space-y-2 text-xs">
-              {matches.map((m) => (
+            <h3 className="font-display text-xl font-bold uppercase text-white">
+              Recent Broadcasts ({announcements.length})
+            </h3>
+            <ul className="mt-4 space-y-2.5 text-xs">
+              {announcements.map((a) => (
                 <li
-                  key={m.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/10 p-3"
+                  key={a.id}
+                  className="rounded-xl border border-slate-200/10 bg-white/[0.02] p-3.5"
                 >
-                  <div>
-                    <p className="font-semibold text-white">{m.match_name}</p>
-                    <p className="font-mono-code text-slate-400">
-                      Room: {m.room_id || "—"} | Pass: {m.room_password || "—"}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleMatchPublish(m)}
-                    className={`rounded-lg px-3 py-1.5 font-semibold ${
-                      m.results_published
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-white/5 text-slate-300"
-                    }`}
-                  >
-                    {m.results_published ? "Results Published" : "Publish Results"}
-                  </button>
+                  <p className="font-semibold text-white">{a.title}</p>
+                  <p className="mt-1 text-slate-300">{a.message}</p>
+                  <p className="mt-1 text-[10px] text-slate-500">
+                    {formatISTDateTime(a.published_at)}
+                  </p>
                 </li>
               ))}
+              {announcements.length === 0 && (
+                <li className="text-slate-400">No announcements published yet.</li>
+              )}
             </ul>
           </div>
-
-          <div className="glass-panel rounded-2xl p-6 lg:col-span-2">
-            <div className="flex items-center gap-2 text-sky-400">
-              <Trophy className="h-5 w-5" />
-              <h2 className="font-display text-xl font-bold uppercase text-white">
-                Record Match Results (Leaderboard)
-              </h2>
-            </div>
-            <form onSubmit={handleSaveResult} className="mt-4 grid gap-3 sm:grid-cols-6">
-              <select
-                required
-                value={resultForm.match_id}
-                onChange={(e) => setResultForm({ ...resultForm, match_id: e.target.value })}
-                className="input-esports sm:col-span-2"
-              >
-                <option value="">Select Match</option>
-                {matches.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.match_name}
-                  </option>
-                ))}
-              </select>
-              <select
-                required
-                value={resultForm.registration_id}
-                onChange={(e) =>
-                  setResultForm({ ...resultForm, registration_id: e.target.value })
-                }
-                className="input-esports sm:col-span-2"
-              >
-                <option value="">Select Approved Player / Squad</option>
-                {normalizedRows
-                  .filter((r) => r.registration_status === "approved")
-                  .map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.registration_code} — {r.squad?.squad_name || r.free_fire_name}
-                    </option>
-                  ))}
-              </select>
-              <input
-                type="number"
-                min={1}
-                required
-                value={resultForm.placement}
-                onChange={(e) =>
-                  setResultForm({ ...resultForm, placement: Number(e.target.value) })
-                }
-                placeholder="Pos"
-                className="input-esports"
-              />
-              <input
-                type="number"
-                min={0}
-                required
-                value={resultForm.kills}
-                onChange={(e) =>
-                  setResultForm({ ...resultForm, kills: Number(e.target.value) })
-                }
-                placeholder="Kills"
-                className="input-esports"
-              />
-              <input
-                type="number"
-                min={0}
-                required
-                value={resultForm.points}
-                onChange={(e) =>
-                  setResultForm({ ...resultForm, points: Number(e.target.value) })
-                }
-                placeholder="Total Pts"
-                className="input-esports"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="btn-frost rounded-xl px-5 py-2.5 text-xs uppercase sm:col-span-2"
-              >
-                Save Approved Score
-              </button>
-            </form>
-            <p className="mt-3 text-xs text-slate-400">
-              Recorded scores count ({matchResults.length}). Toggle &ldquo;Publish Results&rdquo; on
-              the match above to display standings publicly on the Leaderboard.
-            </p>
-          </div>
         </div>
+      )}
+
+      {/* TAB 11: PDF & REPORTS */}
+      {tab === "reports" && (
+        <PdfReportsSection
+          rows={normalizedRows}
+          tournament={tournament}
+          slotBreakdown={slotBreakdown}
+          fetchPhotoData={fetchPhotoData}
+        />
       )}
 
       {/* Edit Registration Modal */}
@@ -1649,7 +1532,7 @@ export function OrganizerDashboardClient({
         </div>
       )}
 
-      {/* Screenshot Modal */}
+      {/* Payment Screenshot Modal */}
       {previewUrl && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"

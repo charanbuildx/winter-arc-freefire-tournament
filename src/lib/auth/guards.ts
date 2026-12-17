@@ -53,9 +53,20 @@ export async function getCurrentProfile(): Promise<AuthContext | null> {
     return null;
   }
 
+  const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
+  const mergedProfile: Profile = {
+    ...(profile as Profile),
+    username:
+      (profile as Profile).username ??
+      (typeof appMeta.username === "string" ? appMeta.username : null),
+    must_change_password: Boolean(
+      (profile as Profile).must_change_password || appMeta.must_change_password === true
+    ),
+  };
+
   return {
     userId: user.id,
-    profile: profile as Profile,
+    profile: mergedProfile,
   };
 }
 

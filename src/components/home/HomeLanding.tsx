@@ -707,25 +707,32 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
           </div>
 
           <div className="glass-panel rounded-2xl p-6">
-            <div className="flex items-center gap-2 text-sky-300">
-              <Clock className="h-5 w-5" />
-              <h3 className="font-display text-xl font-bold uppercase text-white">
-                Match Schedule
-              </h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sky-300">
+                <Clock className="h-5 w-5" />
+                <h3 className="font-display text-xl font-bold uppercase text-white">
+                  Match Schedule
+                </h3>
+              </div>
+              <Link href="/tournament" className="text-xs font-semibold text-sky-400 hover:underline">
+                Full Schedule →
+              </Link>
             </div>
             {matches.length === 0 ? (
               <p className="mt-4 text-sm text-slate-400">
-                Match lobbies and timings will appear here once scheduled by the organizer.
+                Match lobbies and timings will appear here once published by the organizer.
               </p>
             ) : (
               <ul className="mt-4 space-y-2.5 text-xs">
                 {matches.slice(0, 4).map((m) => (
                   <li
                     key={m.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-200/10 bg-white/[0.02] p-3"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/10 bg-white/[0.02] p-3"
                   >
                     <div>
-                      <p className="font-semibold text-white">{m.match_name}</p>
+                      <p className="font-semibold text-white">
+                        R{m.round_number ?? 1} • {m.lobby_name || m.match_name}
+                      </p>
                       <p className="text-slate-400">{formatISTDateTime(m.match_date)}</p>
                     </div>
                     <span className="uppercase text-sky-300">{m.status}</span>

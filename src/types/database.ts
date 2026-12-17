@@ -18,7 +18,14 @@ export type PaymentStatus =
   | "refund_requested"
   | "refunded";
 
-export type PaymentMethod = "upi_qr" | "razorpay";
+export type PaymentMethod =
+  | "upi_qr"
+  | "razorpay"
+  | "manual_upi"
+  | "cash"
+  | "manual_transfer";
+
+export type PaymentVerificationMode = "screenshot_upi" | "manual_confirmation";
 
 export type TournamentStatus =
   | "draft"
@@ -46,6 +53,8 @@ export interface Profile {
   email: string;
   phone: string | null;
   avatar_url?: string | null;
+  username?: string | null;
+  must_change_password?: boolean;
   role: UserRole;
   is_active: boolean;
   permissions: OrganizerPermissions;
@@ -104,6 +113,7 @@ export interface Registration {
   amount: number;
   registration_status: RegistrationStatus;
   reservation_expires_at?: string | null;
+  photo_path?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -137,6 +147,11 @@ export interface Payment {
   utr_number: string | null;
   screenshot_path: string | null;
   payment_status: PaymentStatus;
+  verification_mode?: PaymentVerificationMode;
+  manual_confirmation_reason?: string | null;
+  manual_confirmed_by?: string | null;
+  manual_confirmed_at?: string | null;
+  submitted_at?: string | null;
   verification_notes: string | null;
   verified_by: string | null;
   verified_at: string | null;
@@ -173,7 +188,23 @@ export interface Match {
   room_password: string | null;
   status: MatchStatus;
   results_published: boolean;
+  round_number?: number;
+  match_number?: number;
+  lobby_name?: string | null;
+  category?: RegistrationType;
+  max_participants?: number | null;
+  match_notes?: string | null;
+  is_published?: boolean;
   created_at: string;
+}
+
+export interface PublicMatchParticipant {
+  registration_id: string;
+  registration_code: string;
+  registration_type: RegistrationType;
+  display_name: string;
+  captain_name?: string | null;
+  slot_index: number;
 }
 
 export interface PublicMatch {
@@ -183,6 +214,14 @@ export interface PublicMatch {
   match_date: string | null;
   status: MatchStatus;
   results_published: boolean;
+  round_number?: number;
+  match_number?: number;
+  lobby_name?: string | null;
+  category?: RegistrationType;
+  max_participants?: number | null;
+  match_notes?: string | null;
+  is_published?: boolean;
+  participants?: PublicMatchParticipant[];
   created_at: string;
 }
 
@@ -345,6 +384,7 @@ export interface LeaderboardEntry {
   registration_code: string;
   registration_type: RegistrationType;
   display_name: string;
+  captain_name?: string | null;
   total_kills: number;
   match_points: number;
   total_points: number;

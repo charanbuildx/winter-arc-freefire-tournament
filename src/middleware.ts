@@ -59,6 +59,11 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(new URL("/login", request.url));
     }
 
+    const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
+    if (appMeta.must_change_password === true) {
+      return NextResponse.redirect(new URL("/auth/reset-password?required=1", request.url));
+    }
+
     if (pathname.startsWith("/admin/super") && profile.role !== "super_admin") {
       return NextResponse.redirect(
         new URL(profile.role === "organizer" ? "/admin/organizer" : "/dashboard", request.url)

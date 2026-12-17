@@ -556,7 +556,7 @@ export function UpiPaymentClient({
                 required
                 value={utr}
                 onChange={(e) => setUtr(e.target.value)}
-                placeholder="e.g. 634219874512"
+                placeholder="Enter your 12-digit UTR / reference number"
                 className="w-full rounded-xl border border-white/15 bg-black/60 px-4 py-3 font-mono text-sm uppercase text-white placeholder:text-slate-500 focus:border-ice-400 focus:outline-none"
               />
               <p className="mt-1 text-xs text-slate-400">

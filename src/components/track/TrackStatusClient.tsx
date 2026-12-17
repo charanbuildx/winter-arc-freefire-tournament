@@ -61,8 +61,7 @@ export function TrackStatusClient() {
           TRACK REGISTRATION STATUS
         </h1>
         <p className="mt-1.5 text-sm text-slate-400">
-          Enter your Registration ID (e.g. <span className="font-mono-code">WA-2026-0001</span>)
-          and your registered Email or Free Fire UID.
+          Enter your Registration ID and your registered Email or Free Fire UID.
         </p>
 
         <form onSubmit={handleTrack} className="mt-6 space-y-4">
@@ -75,7 +74,7 @@ export function TrackStatusClient() {
               required
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder="WA-2026-0001"
+              placeholder="Enter your Registration ID"
               className="input-esports font-mono-code uppercase"
             />
           </div>
@@ -88,7 +87,7 @@ export function TrackStatusClient() {
               required
               value={verifier}
               onChange={(e) => setVerifier(e.target.value)}
-              placeholder="player@example.com or 1234567890"
+              placeholder="Enter your email address or Free Fire UID"
               className="input-esports"
             />
           </div>
