@@ -5,6 +5,7 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Float } from "@react-three/drei";
 import * as THREE from "three";
 import { Crosshair, Shield, Sparkles } from "lucide-react";
+import { CanvasErrorBoundary } from "@/components/three/CanvasErrorBoundary";
 import { usePerformanceMode } from "@/components/providers/PerformanceProvider";
 
 export type WeaponVariant = "assault_rifle" | "sniper_rifle" | "tactical_smg";
@@ -108,24 +109,30 @@ export function WeaponShowcaseCard({
     }
   }, []);
 
+  const litePreview = (
+    <div className="flex h-full flex-col items-center justify-center p-6 text-center">
+      <Crosshair className="h-12 w-12 text-sky-400" strokeWidth={1.8} />
+      <span className="mt-2 font-mono-code text-xs uppercase tracking-widest text-slate-400">
+        {category} • Lite Preview
+      </span>
+    </div>
+  );
+
   return (
     <div className="glass-panel glass-panel-hover flex flex-col overflow-hidden rounded-2xl">
       <div className="relative h-56 w-full border-b border-slate-200/10 bg-[radial-gradient(circle_at_center,rgba(56,189,248,0.14),transparent_70%)]">
         {liteMode || prefersReducedMotion || !webglOk ? (
-          <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-            <Crosshair className="h-12 w-12 text-sky-400" strokeWidth={1.8} />
-            <span className="mt-2 font-mono-code text-xs uppercase tracking-widest text-slate-400">
-              {category} • Lite Preview
-            </span>
-          </div>
+          litePreview
         ) : (
-          <Canvas dpr={[1, 1.5]} camera={{ position: [0, 0.35, 3.6], fov: 42 }}>
-            <ambientLight intensity={0.6} />
-            <directionalLight position={[3, 4, 4]} intensity={1.7} color="#f8fafc" />
-            <pointLight position={[-3, -1, 2]} intensity={1.5} color={accentColor} />
-            <WeaponMesh variant={variant} accentColor={accentColor} />
-            <OrbitControls enableZoom={false} enablePan={false} />
-          </Canvas>
+          <CanvasErrorBoundary fallback={litePreview}>
+            <Canvas dpr={[1, 1.5]} camera={{ position: [0, 0.35, 3.6], fov: 42 }}>
+              <ambientLight intensity={0.6} />
+              <directionalLight position={[3, 4, 4]} intensity={1.7} color="#f8fafc" />
+              <pointLight position={[-3, -1, 2]} intensity={1.5} color={accentColor} />
+              <WeaponMesh variant={variant} accentColor={accentColor} />
+              <OrbitControls enableZoom={false} enablePan={false} />
+            </Canvas>
+          </CanvasErrorBoundary>
         )}
 
         <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full border border-slate-200/15 bg-black/70 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-sky-300 backdrop-blur-md">

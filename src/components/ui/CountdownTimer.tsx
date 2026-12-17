@@ -46,7 +46,13 @@ function getTimeLeft(targetMs: number): TimeParts {
 
 export function CountdownTimer({ targetDate, startTime }: CountdownTimerProps) {
   const targetMs = computeTargetTimestamp(targetDate, startTime);
-  const [time, setTime] = useState<TimeParts>(() => getTimeLeft(targetMs));
+  const [time, setTime] = useState<TimeParts>({
+    days: 0,
+    hours: 0,
+    minutes: 0,
+    seconds: 0,
+    expired: false,
+  });
 
   useEffect(() => {
     setTime(getTimeLeft(targetMs));

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Float, Sparkles } from "@react-three/drei";
 import * as THREE from "three";
+import { CanvasErrorBoundary } from "@/components/three/CanvasErrorBoundary";
 import { usePerformanceMode } from "@/components/providers/PerformanceProvider";
 
 interface HeroSceneProps {
@@ -236,49 +237,53 @@ export function HeroScene({
     }
   }, []);
 
-  if (!enable3D || liteMode || prefersReducedMotion || !webglOk) {
-    return (
+  const fallbackBackdrop = (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.18),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(239,68,68,0.12),transparent_50%)]"
+    >
       <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.18),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(239,68,68,0.12),transparent_50%)]"
-      >
-        <div
-          className="absolute inset-0 opacity-20"
-          style={{
-            backgroundImage:
-              "linear-gradient(rgba(148,163,184,0.15) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.15) 1px, transparent 1px)",
-            backgroundSize: "48px 48px",
-          }}
-        />
-      </div>
-    );
+        className="absolute inset-0 opacity-20"
+        style={{
+          backgroundImage:
+            "linear-gradient(rgba(148,163,184,0.15) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.15) 1px, transparent 1px)",
+          backgroundSize: "48px 48px",
+        }}
+      />
+    </div>
+  );
+
+  if (!enable3D || liteMode || prefersReducedMotion || !webglOk) {
+    return fallbackBackdrop;
   }
 
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 opacity-95">
-      <Canvas
-        dpr={[1, 1.5]}
-        camera={{ position: [0, 0.2, 6.2], fov: 46 }}
-        gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
-      >
-        <fog attach="fog" args={["#050608", 5, 16]} />
-        <ambientLight intensity={0.5} />
-        <directionalLight position={[4, 5, 5]} intensity={1.8} color="#e0f2fe" />
-        <pointLight position={[-3, 1, 3]} intensity={1.6} color="#38bdf8" />
-        <pointLight position={[3, -1.5, 2]} intensity={redAccentIntensity} color="#ef4444" />
+    <CanvasErrorBoundary fallback={fallbackBackdrop}>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 opacity-95">
+        <Canvas
+          dpr={[1, 1.5]}
+          camera={{ position: [0, 0.2, 6.2], fov: 46 }}
+          gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+        >
+          <fog attach="fog" args={["#050608", 5, 16]} />
+          <ambientLight intensity={0.5} />
+          <directionalLight position={[4, 5, 5]} intensity={1.8} color="#e0f2fe" />
+          <pointLight position={[-3, 1, 3]} intensity={1.6} color="#38bdf8" />
+          <pointLight position={[3, -1.5, 2]} intensity={redAccentIntensity} color="#ef4444" />
 
-        <SnowyBattlefieldTerrain />
+          <SnowyBattlefieldTerrain />
 
-        {showcaseMode !== "rifle_only" && <WinterVanguardFigure position={[2.25, -0.2, -0.7]} />}
-        {showcaseMode !== "monolith" && <ProceduralTacticalRifle position={[1.45, 0.3, 0.6]} />}
+          {showcaseMode !== "rifle_only" && <WinterVanguardFigure position={[2.25, -0.2, -0.7]} />}
+          {showcaseMode !== "monolith" && <ProceduralTacticalRifle position={[1.45, 0.3, 0.6]} />}
 
-        {enableSnow && (
-          <>
-            <SnowField count={snowCount} />
-            <Sparkles count={45} scale={10} size={1.8} speed={0.35} color="#7dd3fc" />
-          </>
-        )}
-      </Canvas>
-    </div>
+          {enableSnow && (
+            <>
+              <SnowField count={snowCount} />
+              <Sparkles count={45} scale={10} size={1.8} speed={0.35} color="#7dd3fc" />
+            </>
+          )}
+        </Canvas>
+      </div>
+    </CanvasErrorBoundary>
   );
 }

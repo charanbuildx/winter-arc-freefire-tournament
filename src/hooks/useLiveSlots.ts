@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { TournamentSlotBreakdown } from "@/lib/slots";
 import type { LiveSlotSnapshot } from "@/lib/data/live-slots";
@@ -32,13 +32,13 @@ export function useLiveSlots({
   initialTotalPlayers,
   tournamentId,
 }: UseLiveSlotsOptions) {
+  const hookId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [slots, setSlots] = useState<TournamentSlotBreakdown>(initialSlots);
   const [totalRegistrations, setTotalRegistrations] = useState(initialTotalRegistrations);
   const [totalPlayers, setTotalPlayers] = useState(initialTotalPlayers);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const mountedRef = useRef(true);
 
   const refreshSlots = useCallback(async () => {
     try {
@@ -51,8 +51,6 @@ export function useLiveSlots({
         | (LiveSlotSnapshot & { error?: string })
         | null;
 
-      if (!mountedRef.current) return;
-
       if (!res.ok || !data?.ok) {
         setError(data?.error || "Could not refresh live slot availability.");
         return;
@@ -64,55 +62,56 @@ export function useLiveSlots({
       setLastSyncedAt(data.updatedAt);
       setError(null);
     } catch {
-      if (!mountedRef.current) return;
       setError("Network error while checking live slot availability.");
     } finally {
-      if (mountedRef.current) {
-        setIsLoading(false);
-      }
+      setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    mountedRef.current = true;
-    void refreshSlots();
-
-    const onFocus = () => {
-      void refreshSlots();
+    let active = true;
+    const safeRefresh = () => {
+      if (active) void refreshSlots();
     };
+
+    safeRefresh();
+
+    const onFocus = () => safeRefresh();
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void refreshSlots();
-      }
+      if (document.visibilityState === "visible") safeRefresh();
     };
 
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void refreshSlots();
-      }
+      if (document.visibilityState === "visible") safeRefresh();
     }, POLL_INTERVAL_MS);
 
     let bc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== "undefined") {
       try {
         bc = new BroadcastChannel(SLOT_CHANNEL_NAME);
-        bc.onmessage = () => {
-          void refreshSlots();
-        };
+        bc.onmessage = () => safeRefresh();
       } catch {
         bc = null;
       }
     }
 
-    // Best-effort Supabase Realtime subscription for instant cross-visitor sync
-    const supabase = createClient();
-    const filter = tournamentId ? `tournament_id=eq.${tournamentId}` : undefined;
-    const channel = supabase
-      ? supabase
-          .channel(`live-slots-${tournamentId || "active"}`)
+    // Unique per-hook channel name prevents @supabase/realtime-js collision when
+    // AppShell and page components mount useLiveSlots simultaneously on the same client.
+    let supabase: ReturnType<typeof createClient> = null;
+    let channel: ReturnType<NonNullable<ReturnType<typeof createClient>>["channel"]> | null = null;
+
+    try {
+      supabase = createClient();
+      if (supabase) {
+        const channelName = `live-slots-${tournamentId || "active"}-${hookId}-${Math.random()
+          .toString(36)
+          .slice(2, 8)}`;
+        const filter = tournamentId ? `tournament_id=eq.${tournamentId}` : undefined;
+        channel = supabase
+          .channel(channelName)
           .on(
             "postgres_changes",
             {
@@ -121,9 +120,7 @@ export function useLiveSlots({
               table: "registrations",
               ...(filter ? { filter } : {}),
             },
-            () => {
-              void refreshSlots();
-            }
+            safeRefresh
           )
           .on(
             "postgres_changes",
@@ -132,24 +129,32 @@ export function useLiveSlots({
               schema: "public",
               table: "tournaments",
             },
-            () => {
-              void refreshSlots();
-            }
+            safeRefresh
           )
-          .subscribe()
-      : null;
+          .subscribe();
+      }
+    } catch (rtErr) {
+      console.warn("[useLiveSlots] Realtime subscription fallback to polling:", rtErr);
+      channel = null;
+    }
 
     return () => {
-      mountedRef.current = false;
+      active = false;
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(timer);
-      if (bc) bc.close();
+      if (bc) {
+        try {
+          bc.close();
+        } catch {
+          // ignore
+        }
+      }
       if (supabase && channel) {
-        void supabase.removeChannel(channel);
+        void supabase.removeChannel(channel).catch(() => undefined);
       }
     };
-  }, [refreshSlots, tournamentId]);
+  }, [hookId, refreshSlots, tournamentId]);
 
   return {
     slots,
