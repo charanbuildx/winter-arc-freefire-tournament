@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { Calendar, Clock, Gamepad2, Megaphone, Shield, Trophy, Users } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
+import { TournamentLiveSlots } from "@/components/tournament/TournamentLiveSlots";
 import { getPageContext } from "@/lib/data/page-context";
 import { formatINR, formatISTDate, formatISTDateTime } from "@/lib/utils";
 
@@ -48,17 +48,25 @@ export default async function TournamentPage() {
             </div>
             <div className="rounded-xl border border-slate-200/10 bg-white/[0.03] p-4">
               <Users className="h-5 w-5 text-sky-400" />
-              <p className="mt-2 text-xs uppercase tracking-widest text-slate-400">Slots</p>
-              <p className="mt-1 font-semibold text-white">
-                {tournament.registration_limit
-                  ? `${stats.totalRegistrations} / ${tournament.registration_limit} (${Math.max(
-                      0,
-                      tournament.registration_limit - stats.totalRegistrations
-                    )} left)`
-                  : `Unlimited (${stats.totalRegistrations} joined)`}
+              <p className="mt-2 text-xs uppercase tracking-widest text-slate-400">
+                Category Capacities
+              </p>
+              <p className="mt-1 text-sm font-semibold text-white">
+                Solo: {stats.slots.solo.available}/{stats.slots.solo.limit} • Squad:{" "}
+                {stats.slots.squad.available}/{stats.slots.squad.limit}
               </p>
             </div>
           </div>
+
+          <TournamentLiveSlots
+            tournamentId={tournament.id}
+            individualFee={tournament.individual_fee}
+            squadFee={tournament.squad_fee}
+            squadSize={tournament.squad_size}
+            initialSlots={stats.slots}
+            initialTotalRegistrations={stats.totalRegistrations}
+            initialTotalPlayers={stats.totalPlayers}
+          />
 
           <div className="mt-8 grid gap-6 md:grid-cols-2">
             <div className="rounded-xl border border-slate-200/10 bg-white/[0.02] p-5">
@@ -138,21 +146,6 @@ export default async function TournamentPage() {
                 </div>
               </dl>
             </div>
-          </div>
-
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/register/individual"
-              className="btn-silver rounded-xl px-6 py-3 text-sm font-semibold uppercase tracking-wider"
-            >
-              Register Individual ({formatINR(tournament.individual_fee)})
-            </Link>
-            <Link
-              href="/register/squad"
-              className="btn-frost rounded-xl px-6 py-3 text-sm uppercase tracking-wider"
-            >
-              Register Squad ({formatINR(tournament.squad_fee)})
-            </Link>
           </div>
         </div>
 

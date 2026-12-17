@@ -282,6 +282,34 @@ describe("Independent Limited Slot Availability", () => {
     assert.equal(summary.rejectedCount, 1);
     assert.equal(summary.expiredOrCancelledCount, 2);
   });
+
+  it("decrements 12 -> 11 -> 10 -> 9 per registration and clamps available to 0 on over-limit", () => {
+    const step0 = computeSlotAvailability([], { soloLimit: 12, squadLimit: 12 });
+    assert.equal(step0.solo.available, 12);
+    const step1 = computeSlotAvailability(
+      [{ registration_type: "individual", registration_status: "approved" }],
+      { soloLimit: 12, squadLimit: 12 }
+    );
+    assert.equal(step1.solo.available, 11);
+    assert.equal(step1.squad.available, 12);
+    const step2 = computeSlotAvailability(
+      [
+        { registration_type: "individual", registration_status: "approved" },
+        { registration_type: "individual", registration_status: "under_verification" },
+      ],
+      { soloLimit: 12, squadLimit: 12 }
+    );
+    assert.equal(step2.solo.available, 10);
+    const clamped = computeSlotAvailability(
+      Array.from({ length: 14 }, () => ({
+        registration_type: "squad" as const,
+        registration_status: "approved" as const,
+      })),
+      { soloLimit: 12, squadLimit: 12 }
+    );
+    assert.equal(clamped.squad.available, 0);
+    assert.equal(clamped.squad.soldOut, true);
+  });
 });
 
 describe("Checkout Token Signing", () => {

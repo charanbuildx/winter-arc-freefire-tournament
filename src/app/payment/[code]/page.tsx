@@ -81,6 +81,7 @@ export default async function PaymentPage({
         existingUtr={payObj?.utr_number ?? null}
         verificationNotes={payObj?.verification_notes ?? null}
         upiConfig={bundle.upiConfig}
+        whatsappGroupUrl={bundle.contactInfo.whatsapp_channel_url}
         isAuthenticatedSession={Boolean(auth)}
       />
     </AppShell>

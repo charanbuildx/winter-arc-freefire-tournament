@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import {
-  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock3,
@@ -14,14 +13,14 @@ import {
   ExternalLink,
   FileCheck2,
   Loader2,
+  Lock,
   ShieldAlert,
+  ShieldCheck,
   Upload,
 } from "lucide-react";
+import { notifySlotChange } from "@/hooks/useLiveSlots";
 import { formatINR } from "@/lib/utils";
 import type { PaymentStatus, RegistrationType, UpiConfig } from "@/types/database";
-
-const WHATSAPP_GROUP_URL =
-  "https://chat.whatsapp.com/JI3aD9g6Dv6CnZiFh7PNFe?s=sh&p=a&iam=2";
 
 interface UpiPaymentClientProps {
   registrationCode: string;
@@ -33,6 +32,7 @@ interface UpiPaymentClientProps {
   existingUtr: string | null;
   verificationNotes: string | null;
   upiConfig: UpiConfig;
+  whatsappGroupUrl: string;
   isAuthenticatedSession: boolean;
 }
 
@@ -43,20 +43,20 @@ const STATUS_META: Record<
   unpaid: {
     label: "Awaiting Payment",
     description:
-      "Scan the organizer QR code, pay the exact entry fee, share your screenshot in WhatsApp with your registered name, and submit your UTR & screenshot below.",
+      "Scan the organizer QR code, pay the exact entry fee, upload your payment screenshot & UTR below, and also share a redacted confirmation in the official WhatsApp group.",
     badgeClass: "border-amber-400/35 bg-amber-500/10 text-amber-200",
   },
   submitted: {
     label: "Payment Pending Verification",
     description:
       "Your payment proof has been submitted and is pending manual verification by the IQOOXLUCKY organizer.",
-    badgeClass: "border-ice-400/35 bg-ice-400/10 text-ice-200",
+    badgeClass: "border-sky-400/40 bg-sky-400/10 text-sky-200",
   },
   under_verification: {
     label: "Payment Pending Verification",
     description:
       "Your payment screenshot and UTR are pending manual verification by the IQOOXLUCKY organizer. Your registration will be confirmed once approved.",
-    badgeClass: "border-ice-400/40 bg-ice-500/15 text-ice-100",
+    badgeClass: "border-sky-400/45 bg-sky-500/15 text-sky-100",
   },
   approved: {
     label: "Approved & Confirmed",
@@ -95,6 +95,103 @@ function WhatsAppIcon({ className }: { className?: string }) {
   );
 }
 
+function isValidWhatsAppInviteUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function WhatsAppConfirmationHighlightCard({
+  whatsappUrl,
+  registeredName,
+  registrationCode,
+  compact = false,
+}: {
+  whatsappUrl: string;
+  registeredName: string;
+  registrationCode: string;
+  compact?: boolean;
+}) {
+  const hasUrl = isValidWhatsAppInviteUrl(whatsappUrl);
+
+  return (
+    <div
+      className={`relative overflow-hidden rounded-3xl border border-sky-400/60 bg-gradient-to-br from-[#071a33] via-[#061326] to-[#040a16] shadow-[0_0_34px_rgba(56,189,248,0.22)] ring-1 ring-sky-300/30 ${
+        compact ? "p-5 sm:p-6" : "p-6 sm:p-8"
+      }`}
+    >
+      <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-sky-400/15 blur-3xl" />
+      <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="max-w-2xl space-y-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/15 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-sky-200">
+            <WhatsAppIcon className="h-4 w-4 text-[#25D366]" />
+            <span>Official WINTER ARC Community Step</span>
+          </div>
+
+          <h2 className="font-display text-xl font-bold uppercase tracking-wide text-white sm:text-2xl">
+            IMPORTANT — SHARE YOUR PAYMENT CONFIRMATION
+          </h2>
+
+          <p className="text-sm leading-relaxed text-white/95">
+            After completing your UPI payment, upload your payment screenshot and UTR/reference
+            number on this website. Also share your payment confirmation in the official WINTER
+            ARC WhatsApp group so the organizer can identify your payment more easily.
+          </p>
+
+          <div className="rounded-2xl border border-sky-300/25 bg-black/45 p-3.5 text-xs leading-relaxed text-slate-200">
+            <p className="flex items-start gap-2">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" />
+              <span>
+                <strong className="text-sky-200">Privacy &amp; Official Verification:</strong>{" "}
+                Your private screenshot upload on this website is the official payment
+                submission (WhatsApp messages alone never auto-approve a payment). Before
+                sharing in the WhatsApp group,{" "}
+                <strong className="text-white">
+                  hide or crop sensitive bank/account numbers
+                </strong>{" "}
+                so only a redacted transaction confirmation, your registered name (
+                <span className="font-semibold text-sky-200">{registeredName}</span>), and ID (
+                <span className="font-mono font-semibold text-sky-200">{registrationCode}</span>)
+                are shown.
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <div className="shrink-0 lg:max-w-xs">
+          {hasUrl ? (
+            <a
+              href={whatsappUrl.trim()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-full items-center justify-center gap-2.5 rounded-2xl border border-emerald-300/40 bg-[#25D366] px-6 py-4 text-center text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-[0_0_26px_rgba(37,211,102,0.4)] transition hover:bg-[#1ebe5d]"
+            >
+              <WhatsAppIcon className="h-5 w-5 shrink-0" />
+              <span>OPEN WINTER ARC WHATSAPP GROUP</span>
+              <ExternalLink className="h-4 w-4 shrink-0" />
+            </a>
+          ) : (
+            <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 px-4 py-3.5 text-xs text-amber-200">
+              <p className="font-bold uppercase tracking-wider text-amber-100">
+                WhatsApp Group Link Pending
+              </p>
+              <p className="mt-1 leading-relaxed text-amber-200/90">
+                The organizer has not set the WhatsApp invitation URL in Organizer Dashboard →
+                Settings yet. Please submit your UTR &amp; screenshot below first.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function UpiPaymentClient({
   registrationCode,
   registrationType,
@@ -105,6 +202,7 @@ export function UpiPaymentClient({
   existingUtr,
   verificationNotes,
   upiConfig,
+  whatsappGroupUrl,
   isAuthenticatedSession,
 }: UpiPaymentClientProps) {
   const router = useRouter();
@@ -116,7 +214,7 @@ export function UpiPaymentClient({
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [submissionSaved, setSubmissionSaved] = useState(false);
 
   const staticQrUrl = upiConfig.upi_qr_url || "/images/organizer-upi-qr.jpg";
   const hasUpiId = Boolean(upiConfig.upi_id && upiConfig.upi_id.trim().length > 0);
@@ -179,7 +277,7 @@ export function UpiPaymentClient({
   const handleSubmitProof = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccessMsg(null);
+    setSubmissionSaved(false);
 
     const cleanedUtr = utr.trim().toUpperCase();
     if (!/^[A-Z0-9]{8,24}$/.test(cleanedUtr)) {
@@ -206,7 +304,6 @@ export function UpiPaymentClient({
       const payload = (await res.json().catch(() => ({}))) as {
         error?: string;
         status?: PaymentStatus;
-        message?: string;
       };
 
       if (!res.ok) {
@@ -215,10 +312,8 @@ export function UpiPaymentClient({
       }
 
       setStatus(payload.status ?? "under_verification");
-      setSuccessMsg(
-        payload.message ??
-          "Payment Pending Verification — your screenshot and UTR have been submitted for organizer review."
-      );
+      setSubmissionSaved(true);
+      notifySlotChange();
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error while submitting payment.");
@@ -230,10 +325,12 @@ export function UpiPaymentClient({
   const meta = STATUS_META[status] ?? STATUS_META.unpaid;
   const isLockedSubmitted =
     status === "approved" || status === "under_verification" || status === "submitted";
+  const isAwaitingVerification =
+    status === "under_verification" || status === "submitted";
 
   return (
     <div className="space-y-8">
-      {/* 1 & 2. WINTER ARC Branding & Payment Heading */}
+      {/* 1. WINTER ARC Branding & Payment Heading */}
       <section className="glass-card relative overflow-hidden rounded-3xl border border-ice-400/25 p-6 sm:p-8">
         <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-ice-500/10 blur-3xl" />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
@@ -247,7 +344,8 @@ export function UpiPaymentClient({
               WINTER ARC PAYMENT
             </h1>
             <p className="mt-1 text-sm text-slate-400">
-              Complete your entry fee via official UPI QR code — your slot reservation is held during manual verification.
+              Complete your entry fee via official UPI QR code — your slot reservation is held
+              during manual verification.
             </p>
           </div>
 
@@ -263,7 +361,6 @@ export function UpiPaymentClient({
           </div>
         </div>
 
-        {/* 3, 4, 5. Registration ID, Category, Player/Squad Details & Exact Amount */}
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-white/10 bg-black/40 p-4">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -306,7 +403,7 @@ export function UpiPaymentClient({
         </div>
       </section>
 
-      {/* 6 & 7. Organizer QR Code & Scanning Instructions */}
+      {/* 2. Organizer QR Code & Scanning Instructions */}
       <section className="glass-card rounded-3xl border border-ice-400/20 p-6 sm:p-8">
         <div className="mx-auto max-w-xl text-center">
           <p className="text-xs font-bold uppercase tracking-[0.22em] text-ice-300">
@@ -316,7 +413,8 @@ export function UpiPaymentClient({
             Pay {formatINR(amount)} via UPI
           </h2>
           <p className="mt-2 text-sm font-medium text-slate-200">
-            Scan the QR code using any supported UPI payment application and pay the exact registration amount.
+            Scan the QR code using any supported UPI payment application and pay the exact
+            registration amount.
           </p>
 
           <div className="mt-6 flex flex-col items-center">
@@ -370,104 +468,19 @@ export function UpiPaymentClient({
         </div>
       </section>
 
-      {/* 8 & 9. Official WhatsApp Group Section (Directly Below QR Code) */}
-      <section className="relative overflow-hidden rounded-3xl border border-emerald-400/35 bg-gradient-to-br from-emerald-950/55 via-[#071813] to-[#050a12] p-6 shadow-[0_0_36px_rgba(37,211,102,0.12)] sm:p-8">
-        <div className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300">
-              <WhatsAppIcon className="h-3.5 w-3.5" />
-              Official Tournament Community
-            </div>
-            <h2 className="mt-3 font-display text-2xl font-bold uppercase tracking-wide text-white">
-              JOIN OUR OFFICIAL WHATSAPP GROUP
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-200">
-              Join our official WhatsApp group to receive tournament announcements,
-              important updates, match schedules and further information.
-            </p>
-          </div>
+      {/* 3. Highlighted WhatsApp Confirmation Reminder (Before Payment Submission) */}
+      <WhatsAppConfirmationHighlightCard
+        whatsappUrl={whatsappGroupUrl}
+        registeredName={registeredName}
+        registrationCode={registrationCode}
+      />
 
-          <a
-            href={WHATSAPP_GROUP_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex w-full shrink-0 items-center justify-center gap-2.5 rounded-2xl bg-[#25D366] px-6 py-4 text-sm font-extrabold uppercase tracking-wider text-slate-950 shadow-[0_0_25px_rgba(37,211,102,0.45)] transition hover:bg-[#1ebe5d] md:w-auto"
-          >
-            <WhatsAppIcon className="h-5 w-5" />
-            <span>JOIN WHATSAPP GROUP</span>
-            <ExternalLink className="h-4 w-4" />
-          </a>
-        </div>
-      </section>
-
-      {/* 10. Highlighted Payment Screenshot Instructions (Directly Below WhatsApp) */}
-      <section className="relative overflow-hidden rounded-3xl border border-amber-400/45 bg-[#061326]/95 p-6 shadow-[0_0_40px_rgba(251,191,36,0.10)] ring-1 ring-ice-400/20 sm:p-8">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
-            <AlertTriangle className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-amber-300">
-              Mandatory Verification Step
-            </p>
-            <h2 className="mt-1 font-display text-xl font-bold uppercase tracking-wide text-white sm:text-2xl">
-              IMPORTANT PAYMENT INSTRUCTIONS
-            </h2>
-          </div>
-        </div>
-
-        <div className="mt-5 rounded-2xl border border-amber-300/45 bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-ice-500/15 px-5 py-4 text-center">
-          <p className="font-display text-sm font-extrabold uppercase tracking-wider text-amber-200 sm:text-base">
-            UPLOAD YOUR PAYMENT SCREENSHOT WITH YOUR REGISTERED NAME IN OUR WHATSAPP GROUP.
-          </p>
-        </div>
-
-        <div className="mt-5 space-y-3 text-sm leading-relaxed text-white/90">
-          <p>
-            After completing your payment, take a screenshot of the successful transaction
-            and share it in our official WhatsApp group.
-          </p>
-          <p>
-            Please mention your registered name along with your payment screenshot so the
-            organizer can easily identify and verify your payment.
-          </p>
-          <p>
-            Make sure you join our WhatsApp group to receive further tournament
-            information, announcements, match schedules and important updates.
-          </p>
-          <p className="font-semibold text-ice-200">
-            Your registration will be confirmed after the organizer verifies your payment.
-          </p>
-        </div>
-
-        <ol className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            "Complete your payment using the QR code.",
-            "Take a screenshot of the successful payment.",
-            "Join the WINTER ARC WhatsApp group.",
-            "Share your payment screenshot in the group.",
-            "Mention your registered name along with the screenshot.",
-            "Stay in the group for tournament updates, room ID and password.",
-          ].map((stepText, idx) => (
-            <li
-              key={stepText}
-              className="flex items-start gap-3 rounded-2xl border border-ice-400/20 bg-black/40 p-3.5 text-xs leading-relaxed text-slate-100"
-            >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/15 font-mono text-xs font-bold text-amber-200">
-                {idx + 1}
-              </span>
-              <span>{stepText}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      {/* 11, 12, 13. Existing UTR & Private Screenshot Submission + Verification Status */}
+      {/* 4. Official Private Screenshot & UTR Submission + Payment Status */}
       <section className="glass-card rounded-3xl border border-ice-400/20 p-6 sm:p-8">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-ice-300">
-              Portal Payment Record
+              Official Website Submission (Private Storage)
             </p>
             <h2 className="mt-1 font-display text-xl font-bold uppercase tracking-wide text-white">
               Submit UTR &amp; Payment Screenshot
@@ -505,9 +518,26 @@ export function UpiPaymentClient({
           </div>
         )}
 
-        {successMsg && (
-          <div className="mt-5 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-            {successMsg}
+        {submissionSaved && (
+          <div className="mt-5 space-y-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-4 sm:p-5">
+            <div className="flex items-start gap-3 text-sm text-emerald-100">
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" />
+              <div>
+                <p className="font-bold uppercase tracking-wide text-emerald-200">
+                  Payment Pending Verification — Submission Saved
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-emerald-100/90">
+                  Your original payment screenshot is stored privately on this website and your
+                  UTR is queued for organizer approval.
+                </p>
+              </div>
+            </div>
+            <WhatsAppConfirmationHighlightCard
+              whatsappUrl={whatsappGroupUrl}
+              registeredName={registeredName}
+              registrationCode={registrationCode}
+              compact
+            />
           </div>
         )}
 
@@ -598,15 +628,25 @@ export function UpiPaymentClient({
             </button>
           </form>
         ) : (
-          <div className="mt-6 rounded-2xl border border-ice-400/25 bg-black/40 p-4 text-sm text-slate-200">
-            {status === "approved"
-              ? "Your payment has been approved by the organizer. Your WINTER ARC slot is confirmed."
-              : "Payment Pending Verification — your submission is saved and awaiting manual organizer approval. Make sure your screenshot and registered name are also shared in the official WhatsApp group."}
+          <div className="mt-6 space-y-4">
+            <div className="rounded-2xl border border-ice-400/25 bg-black/40 p-4 text-sm text-slate-200">
+              {status === "approved"
+                ? "Your payment has been approved by the organizer. Your WINTER ARC slot is confirmed."
+                : "Payment Pending Verification — your submission is saved and awaiting manual organizer approval."}
+            </div>
+            {isAwaitingVerification && !submissionSaved && (
+              <WhatsAppConfirmationHighlightCard
+                whatsappUrl={whatsappGroupUrl}
+                registeredName={registeredName}
+                registrationCode={registrationCode}
+                compact
+              />
+            )}
           </div>
         )}
       </section>
 
-      {/* 14. Track Registration & Tournament Navigation */}
+      {/* 5. Track Registration & Tournament Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-black/40 p-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">

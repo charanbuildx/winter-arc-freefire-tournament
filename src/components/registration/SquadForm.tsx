@@ -2,16 +2,21 @@
 
 import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, ShieldCheck, Crown, AlertCircle } from "lucide-react";
+import { Users, ShieldCheck, Crown, AlertCircle, RefreshCw, AlertTriangle } from "lucide-react";
+import { useLiveSlots, notifySlotChange } from "@/hooks/useLiveSlots";
 import { formatINR } from "@/lib/utils";
-import type { CategorySlotSummary } from "@/lib/slots";
+import type { CategorySlotSummary, TournamentSlotBreakdown } from "@/lib/slots";
 
 interface SquadFormProps {
+  tournamentId: string;
   fee: number;
   defaultEmail: string | null;
   defaultName: string | null;
   ageLabel: string;
   slots: CategorySlotSummary;
+  initialSlots: TournamentSlotBreakdown;
+  initialTotalRegistrations: number;
+  initialTotalPlayers: number;
 }
 
 interface MemberDraft {
@@ -22,13 +27,28 @@ interface MemberDraft {
 }
 
 export function SquadForm({
+  tournamentId,
   fee,
   defaultEmail,
   defaultName,
   ageLabel,
-  slots,
+  initialSlots,
+  initialTotalRegistrations,
+  initialTotalPlayers,
 }: SquadFormProps) {
   const router = useRouter();
+  const {
+    slots: liveBreakdown,
+    isLoading: slotsLoading,
+    error: slotsError,
+    refreshSlots,
+  } = useLiveSlots({
+    initialSlots,
+    initialTotalRegistrations,
+    initialTotalPlayers,
+    tournamentId,
+  });
+  const slots = liveBreakdown.squad;
   const [squadName, setSquadName] = useState("");
   const [captainName, setCaptainName] = useState(defaultName || "");
   const [captainEmail, setCaptainEmail] = useState(defaultEmail || "");
@@ -109,6 +129,9 @@ export function SquadForm({
       });
 
       const data = await res.json();
+      notifySlotChange();
+      void refreshSlots();
+
       if (!res.ok || !data?.registration_code) {
         throw new Error(data.error || "Unable to complete squad registration. Please check all 4 players.");
       }
@@ -117,6 +140,7 @@ export function SquadForm({
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to register squad");
+      void refreshSlots();
     } finally {
       inFlightRef.current = false;
       setLoading(false);
@@ -155,10 +179,13 @@ export function SquadForm({
         {/* Live Squad Slot Availability Bar */}
         <div className="mt-5 rounded-xl border border-sky-400/25 bg-[#070b14]/90 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold uppercase tracking-wider text-sky-300">
-              {slots.soldOut
-                ? `SOLD OUT — 0 / ${slots.limit} Slots Remaining`
-                : `${slots.available} Slots Remaining`}
+            <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-sky-300">
+              <span>
+                {slots.soldOut
+                  ? `SOLD OUT — 0 / ${slots.limit} Slots Remaining`
+                  : `${slots.available} Slots Remaining`}
+              </span>
+              {slotsLoading && <RefreshCw className="h-3 w-3 animate-spin text-sky-300" />}
             </span>
             <span className="font-mono-code text-slate-300">
               {slots.occupied} / {slots.limit} Squads Registered
@@ -172,6 +199,16 @@ export function SquadForm({
               style={{ width: `${slots.percentUsed}%` }}
             />
           </div>
+          {slotsError && (
+            <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-amber-300">
+              <span className="inline-flex items-center gap-1">
+                <AlertTriangle className="h-3 w-3" /> {slotsError}
+              </span>
+              <button type="button" onClick={() => void refreshSlots()} className="underline">
+                Retry
+              </button>
+            </div>
+          )}
         </div>
 
         {slots.soldOut ? (

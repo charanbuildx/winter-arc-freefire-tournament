@@ -1,3 +1,4 @@
+import { unstable_noStore as noStore } from "next/cache";
 import { createAdminSupabaseClient, createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   getMissingEnvReport,
@@ -7,6 +8,7 @@ import {
   type SupabasePublicConfig,
 } from "@/lib/supabase/config";
 import { computeSlotAvailability, type TournamentSlotBreakdown } from "@/lib/slots";
+import { fetchLiveSlotSnapshot } from "@/lib/data/live-slots";
 import { fetchActiveTournament } from "@/lib/data/tournaments";
 import type {
   Announcement,
@@ -227,6 +229,7 @@ const DEFAULT_INTEGRATIONS: IntegrationsConfig = {
 };
 
 export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
+  noStore();
   const configured = isSupabaseConfigured();
   const adminConfigured = isServiceRoleConfigured();
   const publicConfig = getSupabasePublicConfig();
@@ -351,11 +354,8 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
   let leaderboardPreview: LeaderboardEntry[] = [];
 
   if (rawTournament?.id) {
-    const [regRes, annRes, matchRes, lbRes] = await Promise.all([
-      db
-        .from("registrations")
-        .select("registration_type, registration_status, reservation_expires_at")
-        .eq("tournament_id", tournament.id),
+    const [slotSnap, annRes, matchRes, lbRes] = await Promise.all([
+      fetchLiveSlotSnapshot(tournament),
       db
         .from("announcements")
         .select("*")
@@ -370,21 +370,12 @@ export async function getPublicSiteBundle(): Promise<PublicSiteBundle> {
       getPublicLeaderboard(tournament.id),
     ]);
 
-    const rows = (regRes.data ?? []) as {
-      registration_type: "individual" | "squad";
-      registration_status: "pending_payment" | "under_verification" | "approved" | "rejected" | "cancelled";
-      reservation_expires_at: string | null;
-    }[];
-    const slots = computeSlotAvailability(rows, {
-      soloLimit: tournament.solo_slot_limit,
-      squadLimit: tournament.squad_slot_limit,
-    });
     stats = {
-      totalRegistrations: slots.solo.occupied + slots.squad.occupied,
-      individualCount: slots.solo.occupied,
-      squadCount: slots.squad.occupied,
-      totalPlayers: slots.solo.occupied + slots.squad.occupied * (tournament.squad_size || 4),
-      slots,
+      totalRegistrations: slotSnap.totalRegistrations,
+      individualCount: slotSnap.slots.solo.occupied,
+      squadCount: slotSnap.slots.squad.occupied,
+      totalPlayers: slotSnap.totalPlayers,
+      slots: slotSnap.slots,
     };
     announcements = (annRes.data as Announcement[]) ?? [];
     matches = (matchRes.data as PublicMatch[]) ?? [];

@@ -27,6 +27,7 @@ import { SignOutButton } from "@/components/ui/SignOutButton";
 import { DirectVisualEditor } from "@/components/admin/DirectVisualEditor";
 import { calculateRevenueStats } from "@/lib/revenue";
 import { computeSlotAvailability } from "@/lib/slots";
+import { notifySlotChange } from "@/hooks/useLiveSlots";
 import { formatINR, formatISTDateTime } from "@/lib/utils";
 import type {
   Announcement,
@@ -282,6 +283,7 @@ export function OrganizerDashboardClient({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Verification failed");
       setStatusMessage(data.message);
+      notifySlotChange();
       router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Payment verification failed");
@@ -312,6 +314,7 @@ export function OrganizerDashboardClient({
       if (!res.ok) throw new Error(data.error || "Update failed");
       setStatusMessage(`Updated ${editingReg.registration_code}.`);
       setEditingReg(null);
+      notifySlotChange();
       router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Action failed");
@@ -332,6 +335,7 @@ export function OrganizerDashboardClient({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Cancel failed");
       setStatusMessage("Registration cancelled and UIDs released.");
+      notifySlotChange();
       router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Action failed");
@@ -426,6 +430,7 @@ export function OrganizerDashboardClient({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Save failed");
       setStatusMessage("Tournament, UPI QR, Contact, and FAQ settings saved to Supabase.");
+      notifySlotChange();
       router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save settings");
@@ -1308,15 +1313,20 @@ export function OrganizerDashboardClient({
                 placeholder="YouTube URL"
                 className="input-esports"
               />
-              <input
-                type="url"
-                value={contactForm.whatsapp_channel_url}
-                onChange={(e) =>
-                  setContactForm({ ...contactForm, whatsapp_channel_url: e.target.value })
-                }
-                placeholder="WhatsApp Channel URL"
-                className="input-esports"
-              />
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-sky-300">
+                  Official WhatsApp Group Invitation URL (Shown on Payment Confirmation &amp; Contact Pages)
+                </label>
+                <input
+                  type="url"
+                  value={contactForm.whatsapp_channel_url}
+                  onChange={(e) =>
+                    setContactForm({ ...contactForm, whatsapp_channel_url: e.target.value })
+                  }
+                  placeholder="https://chat.whatsapp.com/..."
+                  className="input-esports"
+                />
+              </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs text-slate-400">FAQ JSON Array</label>
                 <textarea

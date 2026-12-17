@@ -1,4 +1,4 @@
--- WINTER ARC: Complete Idempotent Supabase Setup (Migrations 001-009 + Production Bootstrap)
+-- WINTER ARC: Complete Idempotent Supabase Setup (Migrations 001-010 + Production Bootstrap)
 
 -- >>> BEGIN supabase/migrations/001_initial_schema.sql <<<
 -- ==============================================================================
@@ -1948,4 +1948,37 @@ CREATE UNIQUE INDEX uq_registrations_active_email
   WHERE registration_status NOT IN ('cancelled', 'rejected');
 
 -- >>> END supabase/migrations/009_fix_uid_locks_and_errors.sql <<<
+
+-- >>> BEGIN supabase/migrations/010_realtime_slots_publication.sql <<<
+-- ==============================================================================
+-- WINTER ARC — IQOOXLUCKY ESPORTS ARENA
+-- Migration 010: Enable Supabase Realtime for Live Slot Updates
+-- Safe & idempotent: adds public.registrations and public.tournaments to the
+-- supabase_realtime publication if not already registered (zero data modified).
+-- ==============================================================================
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = 'registrations'
+    ) THEN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.registrations;
+    END IF;
+
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = 'tournaments'
+    ) THEN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.tournaments;
+    END IF;
+  END IF;
+END $$;
+
+-- >>> END supabase/migrations/010_realtime_slots_publication.sql <<<
 

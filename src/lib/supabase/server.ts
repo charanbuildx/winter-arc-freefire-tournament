@@ -3,6 +3,9 @@ import { createClient as createSupabaseAdmin, type SupabaseClient } from "@supab
 import { cookies } from "next/headers";
 import { getSupabaseAdminConfig, getSupabasePublicConfig } from "./config";
 
+const noStoreFetch: typeof fetch = (input, init) =>
+  fetch(input, { ...init, cache: "no-store" });
+
 export async function createServerSupabaseClient(): Promise<SupabaseClient | null> {
   const cfg = getSupabasePublicConfig();
   if (!cfg) {
@@ -12,6 +15,9 @@ export async function createServerSupabaseClient(): Promise<SupabaseClient | nul
   const cookieStore = await cookies();
 
   return createServerClient(cfg.url, cfg.anonKey, {
+    global: {
+      fetch: noStoreFetch,
+    },
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -41,6 +47,9 @@ export function createAdminSupabaseClient(): SupabaseClient | null {
     return null;
   }
   return createSupabaseAdmin(cfg.url, cfg.serviceKey, {
+    global: {
+      fetch: noStoreFetch,
+    },
     auth: {
       autoRefreshToken: false,
       persistSession: false,

@@ -36,6 +36,7 @@ import {
 import { CountdownTimer } from "@/components/ui/CountdownTimer";
 import { RegisterChoiceModal } from "@/components/ui/RegisterChoiceModal";
 import { usePerformanceMode } from "@/components/providers/PerformanceProvider";
+import { useLiveSlots } from "@/hooks/useLiveSlots";
 import { formatINR, formatISTDate, formatISTDateTime } from "@/lib/utils";
 import type { PublicSiteBundle } from "@/lib/data/public";
 
@@ -122,8 +123,22 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
     return () => ctx.revert();
   }, [prefersReducedMotion, liteMode]);
 
-  const soloSlots = stats.slots.solo;
-  const squadSlots = stats.slots.squad;
+  const {
+    slots,
+    totalRegistrations: liveTotalRegistrations,
+    totalPlayers: liveTotalPlayers,
+    isLoading: slotsLoading,
+    error: slotsError,
+    refreshSlots,
+  } = useLiveSlots({
+    initialSlots: stats.slots,
+    initialTotalRegistrations: stats.totalRegistrations,
+    initialTotalPlayers: stats.totalPlayers,
+    tournamentId: tournament.id,
+  });
+
+  const soloSlots = slots.solo;
+  const squadSlots = slots.squad;
   const bannerImage =
     tournamentVisuals.banner_image_url ||
     visualSections.hero.banner_image_url ||
@@ -315,9 +330,24 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
                 <div className="flex justify-between">
                   <span className="text-slate-400">Registered Players</span>
                   <span className="font-mono-code font-semibold text-white">
-                    {stats.totalPlayers}
+                    {liveTotalPlayers}
                   </span>
                 </div>
+                {slotsLoading && (
+                  <p className="text-[11px] text-sky-300/80">Syncing live slot availability...</p>
+                )}
+                {slotsError && (
+                  <p className="text-[11px] text-amber-300">
+                    {slotsError}{" "}
+                    <button
+                      type="button"
+                      onClick={() => void refreshSlots()}
+                      className="underline"
+                    >
+                      Retry
+                    </button>
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -346,13 +376,13 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
             },
             {
               label: "Registered Entries",
-              value: stats.totalRegistrations,
+              value: liveTotalRegistrations,
               sub: "Solo + Squad active entries",
               icon: Shield,
             },
             {
               label: "Total Players",
-              value: stats.totalPlayers,
+              value: liveTotalPlayers,
               sub: `Prize Pool: ${tournament.prize_pool || "₹1,000"}`,
               icon: Gamepad2,
             },
@@ -882,7 +912,7 @@ export function HomeLanding({ bundle }: HomeLandingProps) {
         onClose={() => setRegModalOpen(false)}
         individualFee={tournament.individual_fee}
         squadFee={tournament.squad_fee}
-        slots={stats.slots}
+        slots={slots}
       />
     </>
   );

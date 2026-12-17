@@ -2,28 +2,48 @@
 
 import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { User, ShieldCheck, AlertCircle } from "lucide-react";
+import { User, ShieldCheck, AlertCircle, RefreshCw, AlertTriangle } from "lucide-react";
+import { useLiveSlots, notifySlotChange } from "@/hooks/useLiveSlots";
 import { formatINR } from "@/lib/utils";
-import type { CategorySlotSummary } from "@/lib/slots";
+import type { CategorySlotSummary, TournamentSlotBreakdown } from "@/lib/slots";
 
 interface IndividualFormProps {
+  tournamentId: string;
   fee: number;
   defaultEmail: string | null;
   defaultName: string | null;
   ageLabel: string;
   requireStateCity: boolean;
   slots: CategorySlotSummary;
+  initialSlots: TournamentSlotBreakdown;
+  initialTotalRegistrations: number;
+  initialTotalPlayers: number;
 }
 
 export function IndividualForm({
+  tournamentId,
   fee,
   defaultEmail,
   defaultName,
   ageLabel,
   requireStateCity,
-  slots,
+  initialSlots,
+  initialTotalRegistrations,
+  initialTotalPlayers,
 }: IndividualFormProps) {
   const router = useRouter();
+  const {
+    slots: liveBreakdown,
+    isLoading: slotsLoading,
+    error: slotsError,
+    refreshSlots,
+  } = useLiveSlots({
+    initialSlots,
+    initialTotalRegistrations,
+    initialTotalPlayers,
+    tournamentId,
+  });
+  const slots = liveBreakdown.solo;
   const [form, setForm] = useState({
     full_name: defaultName || "",
     free_fire_name: "",
@@ -64,6 +84,9 @@ export function IndividualForm({
       });
 
       const data = await res.json();
+      notifySlotChange();
+      void refreshSlots();
+
       if (!res.ok || !data?.registration_code) {
         throw new Error(data.error || "Unable to complete registration. Please check your details.");
       }
@@ -72,6 +95,7 @@ export function IndividualForm({
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to register");
+      void refreshSlots();
     } finally {
       inFlightRef.current = false;
       setLoading(false);
@@ -103,10 +127,13 @@ export function IndividualForm({
         {/* Live Solo Slot Availability Bar */}
         <div className="mt-5 rounded-xl border border-sky-400/25 bg-[#070b14]/90 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold uppercase tracking-wider text-sky-300">
-              {slots.soldOut
-                ? `SOLD OUT — 0 / ${slots.limit} Slots Remaining`
-                : `${slots.available} Slots Remaining`}
+            <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-sky-300">
+              <span>
+                {slots.soldOut
+                  ? `SOLD OUT — 0 / ${slots.limit} Slots Remaining`
+                  : `${slots.available} Slots Remaining`}
+              </span>
+              {slotsLoading && <RefreshCw className="h-3 w-3 animate-spin text-sky-300" />}
             </span>
             <span className="font-mono-code text-slate-300">
               {slots.occupied} / {slots.limit} Registered
@@ -120,6 +147,16 @@ export function IndividualForm({
               style={{ width: `${slots.percentUsed}%` }}
             />
           </div>
+          {slotsError && (
+            <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-amber-300">
+              <span className="inline-flex items-center gap-1">
+                <AlertTriangle className="h-3 w-3" /> {slotsError}
+              </span>
+              <button type="button" onClick={() => void refreshSlots()} className="underline">
+                Retry
+              </button>
+            </div>
+          )}
         </div>
 
         {slots.soldOut ? (

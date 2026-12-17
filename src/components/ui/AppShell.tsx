@@ -6,6 +6,7 @@ import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
 import { RegisterChoiceModal } from "./RegisterChoiceModal";
 import { SupabaseRuntimeBridge } from "@/components/providers/SupabaseRuntimeBridge";
+import { useLiveSlots } from "@/hooks/useLiveSlots";
 import type { PublicSiteBundle } from "@/lib/data/public";
 import type { UserRole } from "@/types/database";
 
@@ -18,6 +19,12 @@ interface AppShellProps {
 
 export function AppShell({ bundle, userRole, userEmail, children }: AppShellProps) {
   const [regModalOpen, setRegModalOpen] = useState(false);
+  const { slots: liveSlots } = useLiveSlots({
+    initialSlots: bundle.stats.slots,
+    initialTotalRegistrations: bundle.stats.totalRegistrations,
+    initialTotalPlayers: bundle.stats.totalPlayers,
+    tournamentId: bundle.tournament.id,
+  });
 
   const isPrivileged = userRole === "super_admin" || userRole === "organizer";
   const showMaintenanceGate = bundle.maintenance.enabled && userRole !== "super_admin";
@@ -61,7 +68,7 @@ export function AppShell({ bundle, userRole, userEmail, children }: AppShellProp
         onClose={() => setRegModalOpen(false)}
         individualFee={bundle.tournament.individual_fee}
         squadFee={bundle.tournament.squad_fee}
-        slots={bundle.stats.slots}
+        slots={liveSlots}
       />
     </div>
   );
